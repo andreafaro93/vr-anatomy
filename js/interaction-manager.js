@@ -1,22 +1,28 @@
 import * as THREE from 'three';
 import { XRControllerModelFactory } from 'three/addons/webxr/XRControllerModelFactory.js';
 import { cleanAnatomyName } from './wikipedia-service.js';
+import { INTERACTION_CONFIG } from './config.js';
 
 /**
  * Gestore avanzato delle interazioni:
  * - Desktop (Mouse): Clicca per selezionare; trascina tasto sinistro per ruotare sul baricentro (Box3);
  *   trascina tasto destro per spostare; rotellina per avvicinare/allontanare; OrbitControls disabilitato durante il drag.
+ * - Touch (Smartphone & Tablet): Tap su un pezzo per selezionarlo; 1 dito sullo sfondo per orbitare;
+ *   2 dita (pinch/drag) per zoom e pan; trascina sul pezzo selezionato per ruotarlo sul baricentro
+ *   o usa i modi Touch (Auto / Camera / Ruota / Sposta / Distanza).
  * - WebXR VR: Punta con il laser e tieni premuto Trigger o Grip per afferrare e spostare; ruota il polso per ruotare sul baricentro;
  *   muovi l'asse Y del thumbstick per allontanare/avvicinare lungo il raggio laser; tasto B/Y per ripristinare le posizioni.
  */
 export class InteractionManager {
-  constructor(renderer, scene, camera, controls, onSelectCallback, onResetTransformsCallback) {
+  constructor(renderer, scene, camera, controls, onSelectCallback, onResetTransformsCallback, onInputTypeChangeCallback = null, eventBus = null) {
     this.renderer = renderer;
     this.scene = scene;
     this.camera = camera;
     this.controls = controls;
     this.onSelect = onSelectCallback;
     this.onResetTransforms = onResetTransformsCallback;
+    this.onInputTypeChange = onInputTypeChangeCallback;
+    this.eventBus = eventBus;
 
     this.raycaster = new THREE.Raycaster();
     this.mouse = new THREE.Vector2(-999, -999);
@@ -27,14 +33,56 @@ export class InteractionManager {
     this.hoveredObject = null;
     this.selectedMesh = null;
 
-    // Stati di manipolazione Desktop
+    // Stati di manipolazione Desktop & Touch
     this.isDraggingMesh = false;
-    this.dragMode = null; // 'rotate' (LMB) o 'translate' (RMB)
+    this.dragMode = null; // 'rotate' o 'translate'
+    this.dragPointerId = null;
     this.dragBaricenter = new THREE.Vector3();
     this.startMeshPos = new THREE.Vector3();
     this.startMeshQuat = new THREE.Quaternion();
     this.dragPlane = new THREE.Plane();
     this.startPlaneIntersection = new THREE.Vector3();
+
+    // Gestione Multi-Touch e Modalità Touch
+    this.activePointers = new Map();
+    this.pendingTouchTap = null;
+    this.lastInputType = 'mouse';
+    this.touchMode = 'auto'; // 'auto' | 'camera' | 'rotate' | 'translate'
+
+    // Pre-allocazioni per Zero-Allocation nel Render Loop (72-90 FPS WebXR)
+    this._hoverDirty = false;
+    this._targetsDirty = true;
+    this._cachedTargets = [];
+    this._rayResults = [];
+    this._tempMat4 = new THREE.Matrix4();
+    this._ctrlWorldPos = new THREE.Vector3();
+    this._ctrlWorldQuat = new THREE.Quaternion();
+    this._forward = new THREE.Vector3();
+    this._targetBaricenter = new THREE.Vector3();
+    this._invStartCtrlQuat = new THREE.Quaternion();
+    this._deltaQuat = new THREE.Quaternion();
+    this._origOffset = new THREE.Vector3();
+    this._camDir = new THREE.Vector3();
+    this._camUp = new THREE.Vector3();
+    this._camRight = new THREE.Vector3();
+    this._qYaw = new THREE.Quaternion();
+    this._qPitch = new THREE.Quaternion();
+    this._planeHit = new THREE.Vector3();
+    this._deltaMove = new THREE.Vector3();
+    this._box3 = new THREE.Box3();
+    this._boxCenter = new THREE.Vector3();
+    this._dollyDir = new THREE.Vector3();
+
+    if (this.eventBus) {
+      this.eventBus.on('systems:stateChanged', () => {
+        this._targetsDirty = true;
+      });
+    }
+    if (this.controls) {
+      this.controls.addEventListener('change', () => {
+        this._hoverDirty = true;
+      });
+    }
 
     // Supporto WebXR Controllers
     this.controllerFactory = new XRControllerModelFactory();
@@ -43,61 +91,169 @@ export class InteractionManager {
 
     this.initDesktopEvents();
     this.initVREvents();
-    this.initKeyboardEvents();
+  }
+
+  setTouchMode(mode) {
+    const allowed = ['auto', 'camera', 'rotate', 'translate'];
+    if (allowed.includes(mode)) {
+      this.touchMode = mode;
+    }
+  }
+
+  dollySelectedMesh(delta) {
+    if (!this.selectedMesh) return false;
+    this._box3.setFromObject(this.selectedMesh);
+    this._box3.getCenter(this._boxCenter);
+
+    this._dollyDir.subVectors(this._boxCenter, this.camera.position).normalize();
+    const dist = this._boxCenter.distanceTo(this.camera.position);
+    // Evita di far passare il pezzo dietro la telecamera
+    if (delta < 0 && dist < INTERACTION_CONFIG.dollyMinDistance) return false;
+    if (delta > 0 && dist > INTERACTION_CONFIG.dollyMaxDistance) return false;
+
+    this.selectedMesh.position.addScaledVector(this._dollyDir, delta);
+    if (this.eventBus) this.eventBus.emit('scene:meshTransformed', this.selectedMesh);
+    return true;
+  }
+
+  notifyInputType(pointerType) {
+    const normalized = pointerType === 'touch' ? 'touch' : 'mouse';
+    if (this.lastInputType !== normalized) {
+      this.lastInputType = normalized;
+      if (this.eventBus) {
+        this.eventBus.emit('input:typeChanged', normalized);
+      }
+      if (typeof this.onInputTypeChange === 'function') {
+        this.onInputTypeChange(normalized);
+      }
+    }
+  }
+
+  updateMouseFromEvent(e) {
+    const dom = this.renderer.domElement;
+    const rect = dom.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return this.mouse;
+    this.mouse.set(
+      ((e.clientX - rect.left) / rect.width) * 2 - 1,
+      -((e.clientY - rect.top) / rect.height) * 2 + 1
+    );
+    return this.mouse;
   }
 
   addIntersectableProvider(provider) {
     this.intersectableProviders.push(provider);
+    this._targetsDirty = true;
   }
 
   addUIInteractable(mesh) {
     if (mesh) {
       this.uiInteractables.push(mesh);
+      this._targetsDirty = true;
     }
   }
 
   getAllIntersectableObjects() {
-    let list = [];
-    for (const p of this.intersectableProviders) {
-      if (typeof p.getIntersectableObjects === 'function') {
-        list = list.concat(p.getIntersectableObjects());
-      }
+    const isVR = Boolean(this.renderer.xr.isPresenting);
+    if (!this._targetsDirty && this._lastTargetsVR === isVR) {
+      return this._cachedTargets;
     }
-    // Aggiungi elementi UI 3D interattivi esclusivamente durante la sessione VR
-    if (this.renderer.xr.isPresenting && this.uiInteractables.length > 0) {
-      list = list.concat(this.uiInteractables);
-    }
-    return list;
-  }
 
-  initKeyboardEvents() {
-    window.addEventListener('keydown', (e) => {
-      // Tasto 'R' per ripristinare tutte le posizioni originali
-      if (e.key === 'r' || e.key === 'R') {
-        if (typeof this.onResetTransforms === 'function') {
-          this.onResetTransforms();
+    this._cachedTargets.length = 0;
+    for (let i = 0; i < this.intersectableProviders.length; i++) {
+      const p = this.intersectableProviders[i];
+      if (typeof p.getIntersectableObjects === 'function') {
+        const items = p.getIntersectableObjects();
+        for (let j = 0; j < items.length; j++) {
+          this._cachedTargets.push(items[j]);
         }
       }
-    });
+    }
+    if (isVR && this.uiInteractables.length > 0) {
+      for (let i = 0; i < this.uiInteractables.length; i++) {
+        this._cachedTargets.push(this.uiInteractables[i]);
+      }
+    }
+
+    this._targetsDirty = false;
+    this._lastTargetsVR = isVR;
+    return this._cachedTargets;
   }
 
   initDesktopEvents() {
     const dom = this.renderer.domElement;
+    dom.style.touchAction = 'none';
+
+    const startMeshManipulation = (hitMesh, mode) => {
+      this.isDraggingMesh = true;
+      this.dragMode = mode;
+
+      // Disabilita OrbitControls durante il drag per non muovere la camera
+      if (this.controls) this.controls.enabled = false;
+
+      // Calcola il baricentro geometrico tramite Box3
+      const box = new THREE.Box3().setFromObject(hitMesh);
+      box.getCenter(this.dragBaricenter);
+
+      this.startMeshPos.copy(hitMesh.position);
+      this.startMeshQuat.copy(hitMesh.quaternion);
+
+      // Piano di traslazione ortogonale alla camera passante per il baricentro
+      const camDir = new THREE.Vector3();
+      this.camera.getWorldDirection(camDir);
+      this.dragPlane.setFromNormalAndCoplanarPoint(camDir.negate(), this.dragBaricenter);
+
+      this.raycaster.ray.intersectPlane(this.dragPlane, this.startPlaneIntersection);
+    };
+
+    const endDrag = () => {
+      if (this.isDraggingMesh) {
+        this.isDraggingMesh = false;
+        this.dragMode = null;
+        this.dragPointerId = null;
+        if (this.controls) this.controls.enabled = true;
+        if (this.eventBus) this.eventBus.emit('scene:meshTransformed', this.selectedMesh);
+      }
+    };
 
     dom.addEventListener('pointermove', (e) => {
       if (this.renderer.xr.isPresenting) return;
-      const rect = dom.getBoundingClientRect();
-      const currentMouse = new THREE.Vector2(
-        ((e.clientX - rect.left) / rect.width) * 2 - 1,
-        -((e.clientY - rect.top) / rect.height) * 2 + 1
-      );
+      this.notifyInputType(e.pointerType);
 
-      this.mouse.copy(currentMouse);
+      const currentMouse = this.updateMouseFromEvent(e);
+
+      if (e.pointerType === 'touch') {
+        if (this.activePointers.has(e.pointerId)) {
+          const ptr = this.activePointers.get(e.pointerId);
+          ptr.x = e.clientX;
+          ptr.y = e.clientY;
+        }
+
+        if (this.pendingTouchTap && this.pendingTouchTap.pointerId === e.pointerId) {
+          const dist = Math.hypot(e.clientX - this.pendingTouchTap.startX, e.clientY - this.pendingTouchTap.startY);
+          if (dist > INTERACTION_CONFIG.tapMaxMovePx) {
+            this.pendingTouchTap.moved = true;
+          }
+        }
+
+        // Con 2+ dita attive lascia sempre pieno controllo a OrbitControls (pinch/pan)
+        if (this.activePointers.size >= 2) {
+          endDrag();
+          this.prevMousePos.set(e.clientX, e.clientY);
+          return;
+        }
+
+        if (this.isDraggingMesh && this.dragPointerId === e.pointerId && this.selectedMesh) {
+          this.handleDesktopDrag(e, currentMouse);
+        }
+
+        this.prevMousePos.set(e.clientX, e.clientY);
+        return;
+      }
 
       if (this.isDraggingMesh && this.selectedMesh) {
         this.handleDesktopDrag(e, currentMouse);
       } else {
-        this.updateDesktopHover();
+        this._hoverDirty = true;
       }
 
       this.prevMousePos.set(e.clientX, e.clientY);
@@ -105,59 +261,106 @@ export class InteractionManager {
 
     dom.addEventListener('pointerdown', (e) => {
       if (this.renderer.xr.isPresenting) return;
+      this.notifyInputType(e.pointerType);
+
+      this.activePointers.set(e.pointerId, {
+        x: e.clientX,
+        y: e.clientY,
+        pointerType: e.pointerType
+      });
+
       this.prevMousePos.set(e.clientX, e.clientY);
+      this.updateMouseFromEvent(e);
+
+      // Se arrivano 2+ dita su touch, interrompi eventuale drag singolo e attiva OrbitControls (pinch-to-zoom / 2-finger pan)
+      if (e.pointerType === 'touch' && this.activePointers.size >= 2) {
+        this.pendingTouchTap = null;
+        endDrag();
+        return;
+      }
 
       const targets = this.getAllIntersectableObjects();
       if (targets.length === 0) return;
 
       this.raycaster.setFromCamera(this.mouse, this.camera);
       const intersects = this.raycaster.intersectObjects(targets, true);
+      const hitMesh = intersects.length > 0 ? intersects[0].object : null;
 
-      if (intersects.length > 0) {
-        const hit = intersects[0];
-        const hitMesh = hit.object;
+      if (e.pointerType === 'touch') {
+        let alreadySelectedOnDown = false;
 
-        // Seleziona la mesh
+        if (hitMesh) {
+          if (this.touchMode === 'rotate' || this.touchMode === 'translate') {
+            this.selectObject(hitMesh);
+            alreadySelectedOnDown = true;
+            this.dragPointerId = e.pointerId;
+            startMeshManipulation(hitMesh, this.touchMode);
+          } else if (this.touchMode === 'auto' && hitMesh === this.selectedMesh) {
+            this.dragPointerId = e.pointerId;
+            startMeshManipulation(hitMesh, 'rotate');
+          }
+        }
+
+        this.pendingTouchTap = {
+          pointerId: e.pointerId,
+          startX: e.clientX,
+          startY: e.clientY,
+          hitMesh,
+          moved: false,
+          alreadySelectedOnDown
+        };
+        return;
+      }
+
+      // Modalità Mouse Desktop (invariata)
+      if (hitMesh) {
         this.selectObject(hitMesh);
 
         // Prepara manipolazione (Tasto sinistro = rotazione, Tasto destro = traslazione)
         if (e.button === 0 || e.button === 2) {
-          this.isDraggingMesh = true;
-          this.dragMode = (e.button === 0) ? 'rotate' : 'translate';
-
-          // Disabilita OrbitControls durante il drag per non muovere la camera
-          if (this.controls) this.controls.enabled = false;
-
-          // Calcola il baricentro geometrico tramite Box3
-          const box = new THREE.Box3().setFromObject(hitMesh);
-          box.getCenter(this.dragBaricenter);
-
-          this.startMeshPos.copy(hitMesh.position);
-          this.startMeshQuat.copy(hitMesh.quaternion);
-
-          // Piano di traslazione ortogonale alla camera passante per il baricentro
-          const camDir = new THREE.Vector3();
-          this.camera.getWorldDirection(camDir);
-          this.dragPlane.setFromNormalAndCoplanarPoint(camDir.negate(), this.dragBaricenter);
-
-          this.raycaster.ray.intersectPlane(this.dragPlane, this.startPlaneIntersection);
+          this.dragPointerId = e.pointerId;
+          startMeshManipulation(hitMesh, (e.button === 0) ? 'rotate' : 'translate');
         }
       }
     });
 
-    const endDrag = () => {
-      if (this.isDraggingMesh) {
-        this.isDraggingMesh = false;
-        this.dragMode = null;
-        if (this.controls) this.controls.enabled = true;
+    const handlePointerFinish = (e) => {
+      this.activePointers.delete(e.pointerId);
+
+      if (e.pointerType === 'touch') {
+        if (
+          e.type === 'pointerup' &&
+          this.pendingTouchTap &&
+          this.pendingTouchTap.pointerId === e.pointerId &&
+          !this.pendingTouchTap.moved &&
+          !this.pendingTouchTap.alreadySelectedOnDown &&
+          this.pendingTouchTap.hitMesh
+        ) {
+          this.selectObject(this.pendingTouchTap.hitMesh);
+        }
+
+        if (this.pendingTouchTap && this.pendingTouchTap.pointerId === e.pointerId) {
+          this.pendingTouchTap = null;
+        }
+
+        if (this.dragPointerId === e.pointerId || this.activePointers.size === 0) {
+          endDrag();
+        }
+        return;
       }
+
+      endDrag();
     };
 
-    dom.addEventListener('pointerup', endDrag);
-    dom.addEventListener('pointerleave', () => {
-      endDrag();
-      this.mouse.set(-999, -999);
-      this.clearHover();
+    dom.addEventListener('pointerup', handlePointerFinish);
+    dom.addEventListener('pointercancel', handlePointerFinish);
+    dom.addEventListener('pointerleave', (e) => {
+      this.activePointers.delete(e.pointerId);
+      if (e.pointerType !== 'touch') {
+        endDrag();
+        this.mouse.set(-999, -999);
+        this.clearHover();
+      }
     });
 
     // Disabilita menu contestuale per consentire il trascinamento col tasto destro
@@ -176,9 +379,8 @@ export class InteractionManager {
         const intersects = this.raycaster.intersectObject(this.selectedMesh, true);
         if (intersects.length > 0 || this.isDraggingMesh) {
           e.preventDefault();
-          const dollyDir = new THREE.Vector3().subVectors(this.selectedMesh.position, this.camera.position).normalize();
-          const delta = -Math.sign(e.deltaY) * 0.04;
-          this.selectedMesh.position.addScaledVector(dollyDir, delta);
+          const delta = -Math.sign(e.deltaY) * INTERACTION_CONFIG.wheelDollyStep;
+          this.dollySelectedMesh(delta);
         }
       }
     }, { passive: false });
@@ -191,34 +393,27 @@ export class InteractionManager {
     const deltaPixelY = e.clientY - this.prevMousePos.y;
 
     if (this.dragMode === 'rotate') {
-      // Rotazione sul proprio baricentro (Box3)
-      const rotSpeed = 0.008;
+      const rotSpeed = INTERACTION_CONFIG.desktopRotSpeed;
 
-      // Rotazione yaw (asse orizzontale) e pitch (asse verticale della camera)
-      const camUp = this.camera.up.clone().normalize();
-      const camRight = new THREE.Vector3().crossVectors(this.camera.getWorldDirection(new THREE.Vector3()), camUp).normalize();
+      this._camUp.copy(this.camera.up).normalize();
+      this.camera.getWorldDirection(this._camDir);
+      this._camRight.crossVectors(this._camDir, this._camUp).normalize();
 
-      const qYaw = new THREE.Quaternion().setFromAxisAngle(camUp, deltaPixelX * rotSpeed);
-      const qPitch = new THREE.Quaternion().setFromAxisAngle(camRight, deltaPixelY * rotSpeed);
+      this._qYaw.setFromAxisAngle(this._camUp, deltaPixelX * rotSpeed);
+      this._qPitch.setFromAxisAngle(this._camRight, deltaPixelY * rotSpeed);
+      this._deltaQuat.multiplyQuaternions(this._qYaw, this._qPitch);
 
-      const deltaQuat = new THREE.Quaternion().multiplyQuaternions(qYaw, qPitch);
+      this._origOffset.subVectors(this.selectedMesh.position, this.dragBaricenter);
+      this._origOffset.applyQuaternion(this._deltaQuat);
+      this.selectedMesh.position.copy(this.dragBaricenter).add(this._origOffset);
 
-      // Applica la rotazione alla posizione del mesh rispetto al baricentro
-      const offset = new THREE.Vector3().subVectors(this.selectedMesh.position, this.dragBaricenter);
-      offset.applyQuaternion(deltaQuat);
-      this.selectedMesh.position.copy(this.dragBaricenter).add(offset);
-
-      // Applica la rotazione all'orientamento del mesh
-      this.selectedMesh.quaternion.premultiply(deltaQuat);
+      this.selectedMesh.quaternion.premultiply(this._deltaQuat);
 
     } else if (this.dragMode === 'translate') {
-      // Traslazione nello spazio parallela al piano della camera
       this.raycaster.setFromCamera(currentMouse, this.camera);
-      const currentPlaneIntersection = new THREE.Vector3();
-
-      if (this.raycaster.ray.intersectPlane(this.dragPlane, currentPlaneIntersection)) {
-        const deltaMove = new THREE.Vector3().subVectors(currentPlaneIntersection, this.startPlaneIntersection);
-        this.selectedMesh.position.copy(this.startMeshPos).add(deltaMove);
+      if (this.raycaster.ray.intersectPlane(this.dragPlane, this._planeHit)) {
+        this._deltaMove.subVectors(this._planeHit, this.startPlaneIntersection);
+        this.selectedMesh.position.copy(this.startMeshPos).add(this._deltaMove);
       }
     }
   }
@@ -345,8 +540,10 @@ export class InteractionManager {
 
   handleVRGrabEnd(controller) {
     if (controller.userData.grabbedMesh) {
+      const released = controller.userData.grabbedMesh;
       controller.userData.grabbedMesh = null;
       this.triggerHaptic(controller, 0.4, 40);
+      if (this.eventBus) this.eventBus.emit('scene:meshTransformed', released);
     }
   }
 
@@ -377,9 +574,13 @@ export class InteractionManager {
       name: cleanName,
       rawName: rawName,
       system: mesh.userData.systemName || 'Z-Anatomy',
+      anatomyMeta: mesh.userData.anatomyMeta || null,
       mesh: mesh
     };
 
+    if (this.eventBus) {
+      this.eventBus.emit('organ:selected', { data, mesh });
+    }
     if (typeof this.onSelect === 'function') {
       this.onSelect(data, mesh);
     }
@@ -389,7 +590,8 @@ export class InteractionManager {
     const isPresenting = this.renderer.xr.isPresenting;
 
     if (!isPresenting) {
-      if (!this.isDraggingMesh) {
+      if (this._hoverDirty && !this.isDraggingMesh && this.lastInputType !== 'touch') {
+        this._hoverDirty = false;
         this.updateDesktopHover();
       }
     } else {
@@ -404,10 +606,11 @@ export class InteractionManager {
     if (targets.length === 0) return;
 
     this.raycaster.setFromCamera(this.mouse, this.camera);
-    const intersects = this.raycaster.intersectObjects(targets, true);
+    this._rayResults.length = 0;
+    this.raycaster.intersectObjects(targets, false, this._rayResults);
 
-    if (intersects.length > 0) {
-      const hit = intersects[0].object;
+    if (this._rayResults.length > 0) {
+      const hit = this._rayResults[0].object;
       if (this.hoveredObject !== hit) {
         this.clearHover();
         this.hoveredObject = hit;
@@ -424,17 +627,15 @@ export class InteractionManager {
 
   updateVRControllers() {
     const targets = this.getAllIntersectableObjects();
-    const tempMatrix = new THREE.Matrix4();
     const session = this.renderer.xr.getSession();
 
-    for (const controller of this.controllers) {
+    for (let cIdx = 0; cIdx < this.controllers.length; cIdx++) {
+      const controller = this.controllers[cIdx];
       const laser = controller.userData.laser;
       const reticle = controller.userData.reticle;
 
-      const ctrlWorldPos = new THREE.Vector3();
-      controller.getWorldPosition(ctrlWorldPos);
-      const ctrlWorldQuat = new THREE.Quaternion();
-      controller.getWorldQuaternion(ctrlWorldQuat);
+      controller.getWorldPosition(this._ctrlWorldPos);
+      controller.getWorldQuaternion(this._ctrlWorldQuat);
 
       // 1. Controllo pulsante B/Y per "Ripristina Posizioni" dal controller VR
       if (session && session.inputSources) {
@@ -442,7 +643,6 @@ export class InteractionManager {
         const gp = inputSource?.gamepad;
 
         if (gp) {
-          // B (controller dx) o Y (controller sx) tipicamente su buttons[4] o buttons[5]
           const isBPressed = (gp.buttons[4]?.pressed || gp.buttons[5]?.pressed || false);
           if (isBPressed && !controller.userData.lastBState) {
             if (typeof this.onResetTransforms === 'function') {
@@ -455,54 +655,53 @@ export class InteractionManager {
           // Asse Y del Thumbstick per avvicinare/allontanare il pezzo afferrato
           if (controller.userData.grabbedMesh) {
             const stickY = (gp.axes.length >= 4) ? gp.axes[3] : (gp.axes[1] || 0);
-            if (Math.abs(stickY) > 0.15) {
-              controller.userData.grabDistance += -stickY * 0.02;
-              controller.userData.grabDistance = THREE.MathUtils.clamp(controller.userData.grabDistance, 0.15, 4.5);
+            if (Math.abs(stickY) > INTERACTION_CONFIG.vrThumbstickDeadzone) {
+              controller.userData.grabDistance += -stickY * INTERACTION_CONFIG.vrThumbstickSpeed;
+              controller.userData.grabDistance = THREE.MathUtils.clamp(
+                controller.userData.grabDistance,
+                INTERACTION_CONFIG.vrGrabMinDist,
+                INTERACTION_CONFIG.vrGrabMaxDist
+              );
             }
           }
         }
       }
 
-      // 2. Manipolazione della mesh afferrata (spostamento nello spazio e rotazione sul baricentro)
+      // 2. Manipolazione della mesh afferrata (zero-allocation)
       if (controller.userData.grabbedMesh) {
         const mesh = controller.userData.grabbedMesh;
 
-        // Vettore direzione in avanti del controller
-        const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(ctrlWorldQuat);
-        const targetBaricenter = ctrlWorldPos.clone().addScaledVector(forward, controller.userData.grabDistance);
+        this._forward.set(0, 0, -1).applyQuaternion(this._ctrlWorldQuat);
+        this._targetBaricenter.copy(this._ctrlWorldPos).addScaledVector(this._forward, controller.userData.grabDistance);
 
-        // Delta rotazione del polso dal momento della presa
-        const invStartCtrlQuat = controller.userData.startControllerQuat.clone().invert();
-        const deltaQuat = ctrlWorldQuat.clone().multiply(invStartCtrlQuat);
+        this._invStartCtrlQuat.copy(controller.userData.startControllerQuat).invert();
+        this._deltaQuat.copy(this._ctrlWorldQuat).multiply(this._invStartCtrlQuat);
 
-        // Nuova rotazione della mesh
-        mesh.quaternion.copy(deltaQuat).multiply(controller.userData.startMeshQuat);
+        mesh.quaternion.copy(this._deltaQuat).multiply(controller.userData.startMeshQuat);
 
-        // Calcola la posizione della mesh attorno al baricentro ruotato
-        const origOffset = new THREE.Vector3().subVectors(controller.userData.startMeshPos, controller.userData.grabBaricenter);
-        const rotatedOffset = origOffset.applyQuaternion(deltaQuat);
-        mesh.position.copy(targetBaricenter).add(rotatedOffset);
+        this._origOffset.subVectors(controller.userData.startMeshPos, controller.userData.grabBaricenter);
+        this._origOffset.applyQuaternion(this._deltaQuat);
+        mesh.position.copy(this._targetBaricenter).add(this._origOffset);
 
         laser.scale.z = controller.userData.grabDistance / 5;
         reticle.visible = true;
-        reticle.position.copy(targetBaricenter);
+        reticle.position.copy(this._targetBaricenter);
         reticle.quaternion.copy(this.camera.quaternion);
 
         continue;
       }
 
       // 3. Puntamento laser standard se non sta afferrando nulla
-      tempMatrix.identity().extractRotation(controller.matrixWorld);
-      this.raycaster.ray.origin.copy(ctrlWorldPos);
-      this.raycaster.ray.direction.set(0, 0, -1).applyMatrix4(tempMatrix);
+      this._tempMat4.identity().extractRotation(controller.matrixWorld);
+      this.raycaster.ray.origin.copy(this._ctrlWorldPos);
+      this.raycaster.ray.direction.set(0, 0, -1).applyMatrix4(this._tempMat4);
 
-      const intersects = this.raycaster.intersectObjects(targets, true);
+      this._rayResults.length = 0;
+      this.raycaster.intersectObjects(targets, false, this._rayResults);
 
-      if (intersects.length > 0) {
-        const hit = intersects[0];
-        const distance = hit.distance;
-
-        laser.scale.z = distance / 5;
+      if (this._rayResults.length > 0) {
+        const hit = this._rayResults[0];
+        laser.scale.z = hit.distance / 5;
         reticle.visible = true;
         reticle.position.copy(hit.point);
         reticle.quaternion.copy(this.camera.quaternion);
@@ -527,8 +726,13 @@ export class InteractionManager {
     }
 
     if (isHovered && object.material.emissive) {
-      object.material.emissive.setHex(object === this.selectedMesh ? 0x38bdf8 : 0x00e5ff);
-      object.material.emissiveIntensity = object === this.selectedMesh ? 0.12 : 0.05;
+      const isSelected = object === this.selectedMesh;
+      object.material.emissive.setHex(
+        isSelected ? INTERACTION_CONFIG.highlightSelectedHex : INTERACTION_CONFIG.highlightHoverHex
+      );
+      object.material.emissiveIntensity = isSelected
+        ? INTERACTION_CONFIG.highlightSelectedIntensity
+        : INTERACTION_CONFIG.highlightHoverIntensity;
       object.material.needsUpdate = true;
     }
   }

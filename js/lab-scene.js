@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { LAB_SCENE_CONFIG } from './config.js';
+import { AssetManager } from './core/asset-manager.js';
 
 /**
  * Gestore dell'ambiente laboratorio scientifico 3D
@@ -7,8 +9,8 @@ import * as THREE from 'three';
 export class LabScene {
   constructor(scene) {
     this.scene = scene;
-    // Origine (0, 0, 0) per i modelli Z-Anatomy
-    this.pedestalPosition = new THREE.Vector3(0, 0, 0);
+    const [ox, oy, oz] = LAB_SCENE_CONFIG.pedestalOrigin;
+    this.pedestalPosition = new THREE.Vector3(ox, oy, oz);
 
     this.initLighting();
     this.initRoom();
@@ -26,8 +28,8 @@ export class LabScene {
     const mainDirLight = new THREE.DirectionalLight(0xffffff, 1.15);
     mainDirLight.position.set(2.5, 5.5, 3.5);
     mainDirLight.castShadow = true;
-    mainDirLight.shadow.mapSize.width = 2048;
-    mainDirLight.shadow.mapSize.height = 2048;
+    mainDirLight.shadow.mapSize.width = LAB_SCENE_CONFIG.shadowMapSize;
+    mainDirLight.shadow.mapSize.height = LAB_SCENE_CONFIG.shadowMapSize;
     mainDirLight.shadow.camera.near = 0.5;
     mainDirLight.shadow.camera.far = 18;
     mainDirLight.shadow.camera.left = -2.5;
@@ -149,7 +151,7 @@ export class LabScene {
 
   initAtmosphere() {
     // Sottile campo particellare per dare profondità e senso di spazio 3D/VR
-    const particleCount = 180;
+    const particleCount = LAB_SCENE_CONFIG.particleCount;
     const geometry = new THREE.BufferGeometry();
     const positions = new Float32Array(particleCount * 3);
 
@@ -174,12 +176,17 @@ export class LabScene {
 
   update(time) {
     if (this.particles) {
-      this.particles.rotation.y = time * 0.015;
+      this.particles.rotation.y = time * LAB_SCENE_CONFIG.particleRotationSpeed;
     }
   }
 
   getPedestalTopPosition() {
-    // Origine esatta (0, 0, 0)
-    return new THREE.Vector3(0, 0, 0);
+    const [ox, oy, oz] = LAB_SCENE_CONFIG.pedestalOrigin;
+    return new THREE.Vector3(ox, oy, oz);
+  }
+
+  dispose() {
+    if (this.pedestalGroup) AssetManager.disposeObject3D(this.pedestalGroup);
+    if (this.particles) AssetManager.disposeObject3D(this.particles);
   }
 }

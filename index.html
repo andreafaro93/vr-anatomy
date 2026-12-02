@@ -2,7 +2,7 @@
 <html lang="it">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>Anatomia 3D & VR - Z-Anatomy 9 Livelli</title>
   <link rel="stylesheet" href="./css/styles.css">
 
@@ -41,8 +41,14 @@
     </div>
 
     <div class="header-actions">
+      <button class="btn-mobile-hud" id="btn-mobile-layers" title="Apri o chiudi pannello apparati">
+        <span>🧬</span> <span class="mobile-btn-text">Apparati</span>
+      </button>
+      <button class="btn-mobile-hud" id="btn-mobile-medical" title="Apri o chiudi scheda descrittiva">
+        <span>📖</span> <span class="mobile-btn-text">Scheda</span>
+      </button>
       <button class="btn-tutorial" id="btn-tutorial" title="Guida interattiva ai comandi per Mouse, Touch e Visore VR">
-        <span>📘</span> Tutorial Comandi
+        <span>📘</span> <span class="tutorial-btn-text">Tutorial Comandi</span>
       </button>
       <div class="header-badges">
         <div class="badge badge-pc">
@@ -64,10 +70,13 @@
         <h2>Apparati Anatomici</h2>
         <span>9 Livelli Interattivi</span>
       </div>
-      <div class="quick-actions">
-        <button class="quick-btn" id="btn-quick-reset-pos" title="Ripristina posizioni originali (R)">Ripristina (R)</button>
-        <button class="quick-btn" id="btn-quick-all" title="Mostra tutti gli apparati">Tutti ON</button>
-        <button class="quick-btn" id="btn-quick-reset" title="Ripristina configurazione iniziale">Reset</button>
+      <div class="layers-header-right">
+        <div class="quick-actions">
+          <button class="quick-btn" id="btn-quick-reset-pos" title="Ripristina posizioni originali (R)">Ripristina (R)</button>
+          <button class="quick-btn" id="btn-quick-all" title="Mostra tutti gli apparati">Tutti ON</button>
+          <button class="quick-btn" id="btn-quick-reset" title="Ripristina configurazione iniziale">Reset</button>
+        </div>
+        <button class="mobile-panel-close" id="btn-close-layers" aria-label="Chiudi pannello apparati">✕</button>
       </div>
     </div>
 
@@ -93,8 +102,9 @@
       <div>
         <span class="system-tag" id="panel-system">Z-ANATOMY</span>
         <h2 class="organ-name" id="panel-name">Laboratorio Anatomico</h2>
-        <div class="latin-name" id="panel-wiki-desc">Clicca su una struttura per visualizzarne la voce Wikipedia in italiano</div>
+        <div class="latin-name" id="panel-wiki-desc">Tocca o clicca su una struttura per visualizzarne la voce Wikipedia in italiano</div>
       </div>
+      <button class="mobile-panel-close" id="btn-close-medical" aria-label="Chiudi scheda descrittiva">✕</button>
     </div>
 
     <div class="wiki-summary-box">
@@ -113,6 +123,30 @@
       </button>
     </div>
   </aside>
+
+  <!-- Barra Flottante Comandi Touch (Smartphone & Tablet) -->
+  <div class="touch-controls-bar" id="touch-controls-bar" aria-label="Controlli Touch 3D">
+    <div class="touch-mode-group">
+      <button class="touch-pill-btn active" data-touch-mode="auto" title="Sfondo: Camera • Pezzo selezionato: Ruota">
+        <span>🔄</span><span>Auto</span>
+      </button>
+      <button class="touch-pill-btn" data-touch-mode="camera" title="Solo movimento telecamera">
+        <span>🎥</span><span>Camera</span>
+      </button>
+      <button class="touch-pill-btn" data-touch-mode="rotate" title="Trascina un pezzo per ruotarlo sul baricentro">
+        <span>🔃</span><span>Ruota</span>
+      </button>
+      <button class="touch-pill-btn" data-touch-mode="translate" title="Trascina un pezzo per spostarlo nello spazio">
+        <span>✋</span><span>Sposta</span>
+      </button>
+    </div>
+    <div class="touch-divider"></div>
+    <div class="touch-action-group">
+      <button class="touch-pill-btn touch-icon-only" id="btn-touch-pull" title="Avvicina pezzo selezionato" disabled>🔍+</button>
+      <button class="touch-pill-btn touch-icon-only" id="btn-touch-push" title="Allontana pezzo selezionato" disabled>🔍−</button>
+      <button class="touch-pill-btn touch-icon-only" id="btn-touch-reset" title="Ripristina posizioni originali">↺</button>
+    </div>
+  </div>
 
   <!-- Modal Tutorial Interattivo: Riconoscimento Automatico Dispositivo (Mouse, Touch, Visore VR) -->
   <div class="tutorial-modal hidden" id="tutorial-modal">
@@ -216,49 +250,42 @@
               <div class="card-icon">👆</div>
               <div class="card-content">
                 <h3>Ruota Telecamera</h3>
-                <p>Trascina con <strong>un dito</strong> sullo sfondo per orbitare fluidamente attorno al corpo umano.</p>
+                <p>Trascina con <strong>un dito</strong> sullo sfondo (o in modalità <strong>🎥 Camera</strong>) per orbitare fluidamente attorno al corpo.</p>
               </div>
             </div>
             <div class="tutorial-card">
               <div class="card-icon">🤏</div>
               <div class="card-content">
-                <h3>Zoom Touch (Pinch)</h3>
-                <p>Pizzica lo schermo (<strong>Pinch-to-zoom</strong> con due dita) per ingrandire o allontanare la prospettiva.</p>
-              </div>
-            </div>
-            <div class="tutorial-card">
-              <div class="card-icon">✌️</div>
-              <div class="card-content">
-                <h3>Sposta Visuale (Pan)</h3>
-                <p>Trascina con <strong>due dita</strong> contemporaneamente per traslare la visuale nello spazio.</p>
+                <h3>Zoom &amp; Pan (2 Dita)</h3>
+                <p>Pizzica con <strong>due dita (Pinch)</strong> per fare zoom e trascina con <strong>due dita</strong> per spostare la visuale.</p>
               </div>
             </div>
             <div class="tutorial-card highlight-card">
               <div class="card-icon">🎯</div>
               <div class="card-content">
                 <h3>Tocca per Ispezionare</h3>
-                <p>Tocca un osso, muscolo o organo: si illumina e carica la scheda clinica da <strong>Wikipedia in italiano</strong>.</p>
+                <p>Tocca qualsiasi osso, muscolo o organo: si illumina e apre in basso la scheda clinica da <strong>Wikipedia in italiano</strong>.</p>
               </div>
             </div>
             <div class="tutorial-card highlight-card">
               <div class="card-icon">🔃</div>
               <div class="card-content">
-                <h3>Ruota Pezzo sul Baricentro</h3>
-                <p>Tocca e trascina direttamente sopra la parte selezionata per ruotarla ed esaminarla sul proprio baricentro.</p>
+                <h3>Ruota o Sposta il Pezzo</h3>
+                <p>Trascina sopra il pezzo selezionato per ruotarlo sul baricentro, oppure scegli <strong>✋ Sposta</strong> nella barra touch per staccarlo nello spazio.</p>
               </div>
             </div>
             <div class="tutorial-card">
-              <div class="card-icon">🎛️</div>
+              <div class="card-icon">🔎</div>
               <div class="card-content">
-                <h3>Regola i 9 Apparati</h3>
-                <p>Usa il pannello sinistro per attivare/disattivare gli apparati e regolare la trasparenza con i selettori <strong>+</strong> e <strong>−</strong>.</p>
+                <h3>Avvicina / Allontana Pezzo</h3>
+                <p>Con una parte selezionata, usa i tasti <strong>🔍+</strong> e <strong>🔍−</strong> nella barra touch in basso per avvicinarla o allontanarla.</p>
               </div>
             </div>
             <div class="tutorial-card">
-              <div class="card-icon">⏮️</div>
+              <div class="card-icon">🧬</div>
               <div class="card-content">
-                <h3>Ripristina Posizioni</h3>
-                <p>Tocca il pulsante <strong>Ripristina (R)</strong> in alto a sinistra per ricollocare tutti i pezzi alla posizione originale.</p>
+                <h3>Pannelli &amp; Ripristino (↺)</h3>
+                <p>Usa <strong>🧬 Apparati</strong> e <strong>📖 Scheda</strong> in alto per aprire/chiudere i pannelli, e <strong>↺</strong> nella barra touch per ricomporre il corpo.</p>
               </div>
             </div>
           </div>

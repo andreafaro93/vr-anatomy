@@ -146,7 +146,3 @@ function _fallback(name) {
     language: 'fallback'
   };
 }
-
-// Re-esporta cleanAnatomyName come fetchWikipediaSummary per retrocompatibilità
-// (non più usato da app.js, ma potrebbe essere importato altrove)
-export { fetchWikipediaIT as fetchWikipediaSummary };

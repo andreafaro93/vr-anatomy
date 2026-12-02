@@ -2,48 +2,60 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
 
+import { RENDERER_CONFIG, CAMERA_CONFIG } from './config.js';
+import { EventBus } from './core/event-bus.js';
 import { LabScene } from './lab-scene.js';
-import { GLBModelLoader, SYSTEM_CONFIGS, OPACITY_STEPS } from './glb-loader.js';
+import { GLBModelLoader } from './glb-loader.js';
 import { VRLayersPanel, VRMedicalPanel } from './vr-ui-panel.js';
 import { InteractionManager } from './interaction-manager.js';
-import { cleanAnatomyName, fetchWikipediaIT } from './wikipedia-service.js';
+import { TTSService } from './services/tts-service.js';
+import { HUDController } from './ui/hud-controller.js';
+import { TouchUIController } from './ui/touch-ui-controller.js';
+import { TutorialController } from './ui/tutorial-controller.js';
 
 /**
- * Controller Principale dell'Applicazione Anatomica Z-Anatomy 3D & WebXR
+ * Composition Root dell'Applicazione Anatomica Z-Anatomy 3D & WebXR.
  */
 class AnatomyVRApp {
   constructor() {
     this.container = document.getElementById('canvas-container');
-    this.currentData = null;
+    this.eventBus = new EventBus();
+    this.shadowUpdateReasons = new Set();
 
     this.initThree();
     this.initModules();
-    this.initUI();
-    this.initSpeechSynthesis();
-    this.initTutorial();
+    this.initControllers();
+    this.initGlobalShortcuts();
+    this.initShadowManagement();
 
-    // Avvia il caricamento dei 3 modelli prioritari
     this.startInitialLoad();
-
-    // Loop di rendering compatibile con WebXR
     this.renderer.setAnimationLoop((time, frame) => this.renderLoop(time, frame));
   }
 
   initThree() {
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x060b14);
-    this.scene.fog = new THREE.FogExp2(0x060b14, 0.07);
+    this.scene.background = new THREE.Color(RENDERER_CONFIG.clearColor);
+    this.scene.fog = new THREE.FogExp2(RENDERER_CONFIG.fogColor, RENDERER_CONFIG.fogDensity);
 
-    this.camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.1, 50);
-    this.camera.position.set(0, 1.15, 2.15);
+    this.camera = new THREE.PerspectiveCamera(
+      CAMERA_CONFIG.fov,
+      window.innerWidth / window.innerHeight,
+      CAMERA_CONFIG.near,
+      CAMERA_CONFIG.far
+    );
+    this.camera.position.set(...CAMERA_CONFIG.initialPosition);
 
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'high-performance' });
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      alpha: false,
+      powerPreference: 'high-performance'
+    });
     this.renderer.setSize(window.innerWidth, window.innerHeight);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, RENDERER_CONFIG.maxPixelRatio));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.0;
+    this.renderer.toneMappingExposure = RENDERER_CONFIG.toneMappingExposure;
     this.renderer.xr.enabled = true;
     this.container.appendChild(this.renderer.domElement);
 
@@ -52,18 +64,27 @@ class AnatomyVRApp {
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
-    this.controls.dampingFactor = 0.05;
-    this.controls.target.set(0, 0.90, 0);
-    this.controls.minDistance = 0.35;
-    this.controls.maxDistance = 5.5;
-    this.controls.maxPolarAngle = Math.PI / 2 + 0.08;
+    this.controls.dampingFactor = CAMERA_CONFIG.dampingFactor;
+    this.controls.target.set(...CAMERA_CONFIG.orbitTarget);
+    this.controls.minDistance = CAMERA_CONFIG.minDistance;
+    this.controls.maxDistance = CAMERA_CONFIG.maxDistance;
+    this.controls.maxPolarAngle = CAMERA_CONFIG.maxPolarAngle;
+    this.controls.touches = {
+      ONE: THREE.TOUCH.ROTATE,
+      TWO: THREE.TOUCH.DOLLY_PAN
+    };
     this.controls.update();
 
     this.renderer.xr.addEventListener('sessionstart', () => {
       this.controls.enabled = false;
       document.body.classList.add('in-vr');
+      if (typeof this.renderer.xr.setFramebufferScaleFactor === 'function') {
+        this.renderer.xr.setFramebufferScaleFactor(1.0);
+      }
       if (this.vrLayersPanel) this.vrLayersPanel.group.visible = true;
       if (this.vrMedicalPanel) this.vrMedicalPanel.group.visible = true;
+      this.updateShadowMapPolicy();
+      this.requestShadowUpdate();
     });
 
     this.renderer.xr.addEventListener('sessionend', () => {
@@ -71,6 +92,8 @@ class AnatomyVRApp {
       document.body.classList.remove('in-vr');
       if (this.vrLayersPanel) this.vrLayersPanel.group.visible = false;
       if (this.vrMedicalPanel) this.vrMedicalPanel.group.visible = false;
+      this.updateShadowMapPolicy();
+      this.requestShadowUpdate();
     });
 
     window.addEventListener('resize', () => this.onWindowResize());
@@ -80,10 +103,10 @@ class AnatomyVRApp {
     this.lab = new LabScene(this.scene);
     const originPos = this.lab.getPedestalTopPosition();
 
-    this.glbLoader = new GLBModelLoader(this.scene, originPos);
+    this.glbLoader = new GLBModelLoader(this.scene, originPos, this.eventBus);
 
-    this.vrLayersPanel = new VRLayersPanel(this.scene, this.glbLoader);
-    this.vrMedicalPanel = new VRMedicalPanel(this.scene);
+    this.vrLayersPanel = new VRLayersPanel(this.scene, this.glbLoader, this.eventBus);
+    this.vrMedicalPanel = new VRMedicalPanel(this.scene, this.eventBus);
     this.vrLayersPanel.medicalPanel = this.vrMedicalPanel;
 
     // Nascondi pannelli VR 3D su desktop
@@ -95,16 +118,79 @@ class AnatomyVRApp {
       this.scene,
       this.camera,
       this.controls,
-      (data, mesh) => this.selectPart(data, mesh),
-      () => this.resetTransforms()
+      null,
+      () => this.resetTransforms(),
+      null,
+      this.eventBus
     );
 
     this.interaction.addIntersectableProvider(this.glbLoader);
     this.interaction.addUIInteractable(this.vrLayersPanel.panelMesh);
     this.interaction.addUIInteractable(this.vrMedicalPanel.panelMesh);
+  }
 
-    this.glbLoader.setStateChangeCallback(() => {
-      this.updateUIFromState();
+  initControllers() {
+    this.ttsService = new TTSService(document.getElementById('btn-tts'));
+
+    this.hudController = new HUDController({
+      glbLoader: this.glbLoader,
+      eventBus: this.eventBus,
+      ttsService: this.ttsService,
+      onResetTransforms: () => this.resetTransforms()
+    });
+
+    this.touchUIController = new TouchUIController({
+      interaction: this.interaction,
+      eventBus: this.eventBus,
+      onResetTransforms: () => this.resetTransforms()
+    });
+
+    this.tutorialController = new TutorialController({
+      renderer: this.renderer,
+      interaction: this.interaction
+    });
+  }
+
+  initShadowManagement() {
+    this.eventBus.on('systems:stateChanged', () => this.requestShadowUpdate());
+    this.eventBus.on('scene:meshTransformed', () => this.requestShadowUpdate());
+    this.eventBus.on('scene:transformsReset', () => this.requestShadowUpdate());
+    this.eventBus.on('shadow:continuous', ({ reason, active }) => {
+      this.setContinuousShadowUpdates(reason, active);
+    });
+  }
+
+  /**
+   * Abilita/disabilita l'aggiornamento continuo delle ombre (es. durante animazioni nella Fase 3).
+   */
+  setContinuousShadowUpdates(reason, active) {
+    if (!reason) return;
+    if (active) this.shadowUpdateReasons.add(reason);
+    else this.shadowUpdateReasons.delete(reason);
+    this.updateShadowMapPolicy();
+  }
+
+  updateShadowMapPolicy() {
+    if (!this.renderer || !this.renderer.shadowMap) return;
+    const isVR = Boolean(this.renderer.xr.isPresenting);
+    // In VR le ombre si aggiornano solo on-demand, a meno che un'animazione attiva non richieda autoUpdate
+    this.renderer.shadowMap.autoUpdate = !isVR || this.shadowUpdateReasons.size > 0;
+  }
+
+  requestShadowUpdate() {
+    if (this.renderer && this.renderer.shadowMap) {
+      this.renderer.shadowMap.needsUpdate = true;
+    }
+  }
+
+  initGlobalShortcuts() {
+    window.addEventListener('keydown', (e) => {
+      if ((e.key === 'r' || e.key === 'R') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (document.activeElement && (document.activeElement.tagName === 'INPUT' || document.activeElement.tagName === 'TEXTAREA')) {
+          return;
+        }
+        this.resetTransforms();
+      }
     });
   }
 
@@ -127,7 +213,6 @@ class AnatomyVRApp {
         if (subtitleElem) subtitleElem.textContent = 'Ottimizzazione texture e compilazione shader 3D...';
         if (progressBar) progressBar.style.width = '100%';
 
-        // Pre-compila gli shader e le texture nella GPU per eliminare ogni scatto
         if (this.renderer && this.scene && this.camera) {
           try {
             this.renderer.compile(this.scene, this.camera);
@@ -138,357 +223,30 @@ class AnatomyVRApp {
 
         setTimeout(() => {
           if (loaderElem) loaderElem.classList.add('hidden');
-          this.updateUIFromState();
+          this.hudController.updateUIFromState();
         }, 350);
       }
     );
   }
 
-  initUI() {
-    const listContainer = document.getElementById('layers-list');
-    listContainer.innerHTML = '';
-
-    const STEP_LABELS = ['Off', '25%', '50%', '75%', '100%'];
-
-    SYSTEM_CONFIGS.forEach((conf) => {
-      const item = document.createElement('div');
-      item.className = 'layer-item';
-      item.id = `layer-item-${conf.id}`;
-
-      const hexColor = `#${conf.pbrColor ? conf.pbrColor.toString(16).padStart(6, '0') : '00e5ff'}`;
-      const initStep = conf.defaultVisible
-        ? (conf.id === 'pelle_corpo_esterno' ? 1 : 4)
-        : 0;
-      const initLabel = STEP_LABELS[initStep];
-
-      // Controllo step per tutti tranne scheletrico
-      const stepControlHTML = conf.id === 'scheletrico' ? '' : `
-        <div class="step-control">
-          <button class="step-btn step-minus" data-system="${conf.id}" title="Riduci opacità">−</button>
-          <span class="step-label" id="step-label-${conf.id}">${initLabel}</span>
-          <button class="step-btn step-plus" data-system="${conf.id}" title="Aumenta opacità">+</button>
-        </div>`;
-
-      item.innerHTML = `
-        <div class="layer-item-top">
-          <label class="layer-label" for="toggle-${conf.id}">
-            <span class="color-dot" style="background-color: ${hexColor}; color: ${hexColor};"></span>
-            <span>${conf.name}</span>
-          </label>
-          <div style="display: flex; align-items: center; gap: 8px;">
-            <span class="layer-status ${conf.defaultVisible ? 'status-loaded' : 'status-ready'}" id="status-${conf.id}">
-              ${conf.defaultVisible ? 'Attivo' : 'Pronto'}
-            </span>
-            <label class="switch">
-              <input type="checkbox" id="toggle-${conf.id}" ${conf.defaultVisible ? 'checked' : ''} data-system="${conf.id}">
-              <span class="slider-switch"></span>
-            </label>
-          </div>
-        </div>
-        ${stepControlHTML}
-      `;
-
-      listContainer.appendChild(item);
-
-      // Toggle listener: all'attivazione mostra subito l'apparato precaricato
-      const toggleInput = item.querySelector(`#toggle-${conf.id}`);
-      toggleInput.addEventListener('change', (e) => {
-        const isChecked = e.target.checked;
-        if (conf.id === 'scheletrico') {
-          this.glbLoader.setSystemVisibility(conf.id, isChecked);
-        } else {
-          // Toggle: se ON → imposta a 100% (o 25% per pelle), se OFF → step 0 (Off)
-          const onStep = conf.id === 'pelle_corpo_esterno' ? 1 : 4;
-          this.glbLoader.setSystemStep(conf.id, isChecked ? onStep : 0);
-        }
-      });
-
-      // Step buttons (non scheletrico)
-      if (conf.id !== 'scheletrico') {
-        const minusBtn = item.querySelector(`.step-minus[data-system="${conf.id}"]`);
-        const plusBtn = item.querySelector(`.step-plus[data-system="${conf.id}"]`);
-
-        minusBtn.addEventListener('click', () => {
-          const sys = this.glbLoader.systems[conf.id];
-          if (sys) this.glbLoader.setSystemStep(conf.id, (sys.step || 0) - 1);
-        });
-
-        plusBtn.addEventListener('click', () => {
-          const sys = this.glbLoader.systems[conf.id];
-          if (sys) this.glbLoader.setSystemStep(conf.id, (sys.step || 0) + 1);
-        });
-      }
-    });
-
-    // "Ripristina (R)" nel pannello sinistro
-    const resetPosBtn = document.getElementById('btn-quick-reset-pos');
-    if (resetPosBtn) {
-      resetPosBtn.addEventListener('click', () => this.resetTransforms());
-    }
-
-    // "Tutti ON"
-    document.getElementById('btn-quick-all').addEventListener('click', () => {
-      SYSTEM_CONFIGS.forEach(c => {
-        if (c.id === 'scheletrico') {
-          this.glbLoader.setSystemVisibility(c.id, true);
-        } else {
-          this.glbLoader.setSystemStep(c.id, 4);
-        }
-      });
-    });
-
-    // "Reset" configurazione iniziale
-    document.getElementById('btn-quick-reset').addEventListener('click', () => {
-      SYSTEM_CONFIGS.forEach(c => {
-        if (c.id === 'scheletrico') {
-          this.glbLoader.setSystemVisibility(c.id, c.defaultVisible);
-        } else {
-          const initStep = c.defaultVisible
-            ? (c.id === 'pelle_corpo_esterno' ? 1 : 4)
-            : 0;
-          this.glbLoader.setSystemStep(c.id, initStep);
-        }
-      });
-    });
-
-    // Tasto R da tastiera → ripristina posizioni
-    window.addEventListener('keydown', (e) => {
-      if (e.key === 'r' || e.key === 'R') {
-        this.resetTransforms();
-      }
-    });
-  }
-
-  updateUIFromState() {
-    const states = this.glbLoader.getSystemsState();
-    const STEP_LABELS = ['Off', '25%', '50%', '75%', '100%'];
-
-    for (const [id, s] of Object.entries(states)) {
-      const toggle = document.getElementById(`toggle-${id}`);
-      const statusElem = document.getElementById(`status-${id}`);
-      const stepLabel = document.getElementById(`step-label-${id}`);
-      const itemRow = document.getElementById(`layer-item-${id}`);
-
-      if (toggle) toggle.checked = s.visible;
-      if (itemRow) itemRow.classList.toggle('active', s.visible);
-
-      if (statusElem) {
-        if (s.loading) {
-          statusElem.textContent = 'Caricamento...';
-          statusElem.className = 'layer-status status-loading';
-        } else if (s.loaded) {
-          if (s.visible) {
-            statusElem.textContent = 'Attivo';
-            statusElem.className = 'layer-status status-loaded';
-          } else {
-            statusElem.textContent = 'Pronto';
-            statusElem.className = 'layer-status status-ready';
-          }
-        } else {
-          statusElem.textContent = 'Pronto';
-          statusElem.className = 'layer-status status-ready';
-        }
-      }
-
-      // Aggiorna label step (non scheletrico)
-      if (stepLabel && s.step !== undefined) {
-        stepLabel.textContent = STEP_LABELS[Math.max(0, Math.min(4, s.step))];
-      }
-    }
-  }
-
   resetTransforms() {
     this.glbLoader.resetAllTransforms();
-    // Feedback visivo sul pulsante Ripristina (R)
-    const btn = document.getElementById('btn-quick-reset-pos');
-    if (btn) {
-      const origText = btn.textContent;
-      btn.textContent = '✓ Ripristinato!';
-      setTimeout(() => { btn.textContent = origText; }, 1600);
-    }
-  }
-
-  async selectPart(data, mesh = null) {
-    if (!data) return;
-    this.currentData = data;
-
-    // 1. Aggiorna HUD con stato iniziale
-    document.getElementById('panel-system').textContent = (data.system || 'Z-ANATOMY').toUpperCase();
-    document.getElementById('panel-name').textContent = data.name || 'Componente';
-    document.getElementById('panel-wiki-desc').textContent = 'Ricerca su Wikipedia in italiano...';
-    document.getElementById('panel-description').textContent = 'Caricamento riassunto da Wikipedia...';
-
-    const wikiBtn = document.getElementById('btn-open-wikipedia');
-    if (wikiBtn) wikiBtn.style.display = 'none';
-
-    // 2. Evidenzia la mesh
-    if (this.glbLoader) {
-      this.glbLoader.highlightPart(mesh || data.id, true);
-    }
-
-    // 3. Pulisce il nome e interroga Wikipedia IT
-    const cleanedName = cleanAnatomyName(data.name);
-    const wikiData = await fetchWikipediaIT(cleanedName);
-
-    if (wikiData && this.currentData === data) {
-      this.currentData.description = wikiData.extract;
-      this.currentData.wikiUrl = wikiData.wikiUrl;
-
-      // Titolo principale: italiano se disponibile, altrimenti inglese
-      const mainTitle = wikiData.titleIT || wikiData.titleEN || cleanedName;
-      // Sottotitolo: nome EN tra parentesi se titolo IT presente
-      const subTitle = wikiData.titleIT && wikiData.titleEN
-        ? `(${wikiData.titleEN})`
-        : (data.name !== mainTitle ? data.name : '');
-
-      document.getElementById('panel-name').textContent = mainTitle;
-      document.getElementById('panel-wiki-desc').textContent = subTitle;
-      document.getElementById('panel-description').textContent = wikiData.extract;
-
-      if (wikiBtn) {
-        wikiBtn.style.display = 'flex';
-        wikiBtn.onclick = () => window.open(wikiData.wikiUrl, '_blank');
-      }
-
-      // Aggiorna pannello 3D VR
-      if (this.vrMedicalPanel) {
-        this.vrMedicalPanel.updatePanel({
-          name: mainTitle,
-          titleEN: wikiData.titleIT ? wikiData.titleEN : null,
-          system: data.system,
-          extract: wikiData.extract,
-          wikiUrl: wikiData.wikiUrl,
-          language: wikiData.language
-        });
-      }
-    }
-  }
-
-  initSpeechSynthesis() {
-    const ttsBtn = document.getElementById('btn-tts');
-    if (!('speechSynthesis' in window)) {
-      ttsBtn.style.display = 'none';
-      return;
-    }
-
-    ttsBtn.addEventListener('click', () => {
-      if (window.speechSynthesis.speaking) {
-        window.speechSynthesis.cancel();
-        ttsBtn.innerHTML = '<span>🔊</span> Ascolta Descrizione';
-        return;
-      }
-
-      if (!this.currentData) return;
-
-      const title = document.getElementById('panel-name').textContent;
-      const desc = document.getElementById('panel-description').textContent;
-      const textToSpeak = `${title}. ${desc}`;
-
-      const utterance = new SpeechSynthesisUtterance(textToSpeak);
-      utterance.lang = 'it-IT';
-      utterance.rate = 1.0;
-
-      ttsBtn.innerHTML = '<span>⏹️</span> Ferma Lettura';
-
-      utterance.onend = () => { ttsBtn.innerHTML = '<span>🔊</span> Ascolta Descrizione'; };
-      utterance.onerror = () => { ttsBtn.innerHTML = '<span>🔊</span> Ascolta Descrizione'; };
-
-      window.speechSynthesis.speak(utterance);
-    });
-  }
-
-  detectDevice() {
-    // 1. Visore VR WebXR attivo
-    if (this.renderer && this.renderer.xr && this.renderer.xr.isPresenting) {
-      return 'vr';
-    }
-    // 2. Dispositivo Touchscreen (smartphone, tablet o display touch)
-    const isTouch = ('ontouchstart' in window) ||
-                    (navigator.maxTouchPoints > 0) ||
-                    (window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
-    if (isTouch && window.innerWidth <= 1024) {
-      return 'touch';
-    }
-    // 3. Mouse & Tastiera (PC Desktop)
-    return 'mouse';
-  }
-
-  initTutorial() {
-    const btnTutorial = document.getElementById('btn-tutorial');
-    const modal = document.getElementById('tutorial-modal');
-    const closeBtn = document.getElementById('tutorial-close-btn');
-    const okBtn = document.getElementById('tutorial-ok-btn');
-    const backdrop = document.getElementById('tutorial-backdrop');
-    const tabs = document.querySelectorAll('.tutorial-tab');
-
-    if (!btnTutorial || !modal) return;
-
-    const openTutorial = (preferredDevice = null) => {
-      const detected = preferredDevice || this.detectDevice();
-
-      // Mostra il badge 'Rilevato' sul tab corrispondente al dispositivo rilevato
-      document.querySelectorAll('.detected-badge').forEach(b => b.classList.remove('visible'));
-      const activeBadge = document.getElementById(`badge-detected-${detected}`);
-      if (activeBadge) activeBadge.classList.add('visible');
-
-      // Seleziona il tab e il relativo pannello
-      this.switchTutorialTab(detected);
-
-      // Mostra il modal animato
-      modal.classList.remove('hidden');
-    };
-
-    const closeTutorial = () => {
-      modal.classList.add('hidden');
-    };
-
-    btnTutorial.addEventListener('click', () => openTutorial());
-    if (closeBtn) closeBtn.addEventListener('click', closeTutorial);
-    if (okBtn) okBtn.addEventListener('click', closeTutorial);
-    if (backdrop) backdrop.addEventListener('click', closeTutorial);
-
-    // Navigazione manuale tra le schede (Mouse, Touch, Visore VR)
-    tabs.forEach(tab => {
-      tab.addEventListener('click', () => {
-        const target = tab.getAttribute('data-target');
-        this.switchTutorialTab(target);
-      });
-    });
-
-    // Scorciatoie: Tasto Escape chiude, tasto H o ? apre/chiude
-    window.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && !modal.classList.contains('hidden')) {
-        closeTutorial();
-      } else if ((e.key === 'h' || e.key === 'H' || e.key === '?') && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        if (document.activeElement && (document.activeElement.tagName === 'INPUT' || document.activeElement.tagName === 'TEXTAREA')) return;
-        if (modal.classList.contains('hidden')) {
-          openTutorial();
-        } else {
-          closeTutorial();
-        }
-      }
-    });
-  }
-
-  switchTutorialTab(device) {
-    const tabs = document.querySelectorAll('.tutorial-tab');
-    const panes = document.querySelectorAll('.tutorial-pane');
-
-    tabs.forEach(tab => {
-      const isTarget = tab.getAttribute('data-target') === device;
-      tab.classList.toggle('active', isTarget);
-    });
-
-    panes.forEach(pane => {
-      const isTarget = pane.id === `pane-${device}`;
-      pane.classList.toggle('hidden', !isTarget);
-    });
+    this.eventBus.emit('scene:transformsReset');
   }
 
   onWindowResize() {
     this.camera.aspect = window.innerWidth / window.innerHeight;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(window.innerWidth, window.innerHeight);
+
+    if (this.touchUIController) {
+      this.touchUIController.syncTouchModeClass(
+        this.interaction ? this.interaction.lastInputType : 'mouse'
+      );
+    }
+    if (this.hudController) {
+      this.hudController.closeMobilePanelsIfDesktop();
+    }
   }
 
   renderLoop(time, frame) {

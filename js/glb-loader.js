@@ -1,138 +1,14 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { getGenericPartData } from './medical-data.js';
+import {
+  SYSTEM_CONFIGS,
+  OPACITY_STEPS,
+  ASSET_PATHS,
+  INTERACTION_CONFIG
+} from './config.js';
+import { AssetManager } from './core/asset-manager.js';
+import { getAnatomyMetadataForMesh } from './data/anatomy-metadata.js';
 
-/**
- * Configurazione esatta dei 9 apparati anatomici da Z-Anatomy.
- * Tutti i 9 apparati vengono caricati completamente all'avvio (initialLoad: true)
- * garantendo che quando l'utente spunta o attiva un apparato, texture, materiali e mesh
- * siano già caricati e compilati nella GPU per una visualizzazione istantanea.
- */
-export const SYSTEM_CONFIGS = [
-  {
-    id: 'scheletrico',
-    name: 'Sistema Scheletrico',
-    fileName: 'scheletrico.glb',
-    pbrColor: 0xd8ccb4, // Avorio caldo per le ossa
-    roughness: 0.58,
-    metalness: 0.0,
-    defaultVisible: true,
-    initialLoad: true,
-    defaultOpacity: 1.0,
-    skeletonOnly: true, // Solo toggle ON/OFF
-    credit: 'Z-Anatomy (CC BY 4.0)',
-    description: 'Struttura ossea di sostegno del corpo umano, protezione degli organi vitali e riserva di minerali.'
-  },
-  {
-    id: 'giunture',
-    name: 'Giunture e Legamenti',
-    fileName: 'giunture.glb',
-    pbrColor: 0xb5c9d6, // Azzurro cartilagine
-    roughness: 0.40,
-    metalness: 0.0,
-    defaultVisible: false,
-    initialLoad: true,
-    defaultOpacity: 1.0,
-    credit: 'Z-Anatomy (CC BY 4.0)',
-    description: 'Articolazioni, cartilagini articolari e complessi legamentosi di stabilizzazione scheletrica.'
-  },
-  {
-    id: 'inserzioni_muscolari',
-    name: 'Inserzioni Muscolari',
-    fileName: 'inserzioni_muscolari.glb',
-    pbrColor: 0xd5c4b1,
-    roughness: 0.50,
-    metalness: 0.0,
-    defaultVisible: false,
-    initialLoad: true,
-    defaultOpacity: 1.0,
-    credit: 'Z-Anatomy (CC BY 4.0)',
-    description: 'Punti di ancoraggio scheletrico dei tendini e delle aponeurosi muscolari.'
-  },
-  {
-    id: 'muscolare',
-    name: 'Sistema Muscolare',
-    fileName: 'muscolare.glb',
-    preserveColors: true, // Colori muscolari anatomici originali
-    roughness: 0.50,
-    metalness: 0.0,
-    defaultVisible: true,
-    initialLoad: true,
-    defaultOpacity: 1.0,
-    credit: 'Z-Anatomy (CC BY 4.0)',
-    description: 'Massa muscolare striata scheletrica per la locomozione, la postura e la termogenesi.'
-  },
-  {
-    id: 'visceri',
-    name: 'Organi e Visceri',
-    fileName: 'visceri.glb',
-    preserveColors: true, // Preserva colori realistici degli organi interni (polmoni, fegato, intestino)
-    pbrColor: 0xc96a5b, // Rosa-organico fallback
-    roughness: 0.45,
-    metalness: 0.0,
-    defaultVisible: true,
-    initialLoad: true,
-    defaultOpacity: 1.0,
-    credit: 'Z-Anatomy (CC BY 4.0)',
-    description: 'Organi interni toraco-addominali, apparato digerente, respiratorio e urogenitale.'
-  },
-  {
-    id: 'sistema_circolatorio',
-    name: 'Sistema Circolatorio',
-    fileName: 'sistema_circolatorio.glb',
-    preserveColors: true, // Arterie rosse, vene blu, cavità cardiache
-    roughness: 0.35,
-    metalness: 0.0,
-    defaultVisible: false,
-    initialLoad: true,
-    defaultOpacity: 1.0,
-    credit: 'Z-Anatomy (CC BY 4.0)',
-    description: 'Rete vascolare cardiovascolare sistemica: cuore, arterie ematiche e vene.'
-  },
-  {
-    id: 'sistema_linfatico',
-    name: 'Sistema Linfatico',
-    fileName: 'sistema_linfatico.glb',
-    pbrColor: 0x22c55e, // Verde smeraldo linfatico
-    roughness: 0.40,
-    metalness: 0.0,
-    defaultVisible: false,
-    initialLoad: true,
-    defaultOpacity: 1.0,
-    credit: 'Z-Anatomy (CC BY 4.0)',
-    description: 'Vasi linfatici, dotti e linfonodi per il drenaggio interstiziale e le difese immunitarie.'
-  },
-  {
-    id: 'sistema_nervoso',
-    name: 'Sistema Nervoso',
-    fileName: 'sistema_nervoso.glb',
-    pbrColor: 0xfacc15, // Giallo anatomico per i tronchi nervosi
-    roughness: 0.40,
-    metalness: 0.0,
-    defaultVisible: false,
-    initialLoad: true,
-    defaultOpacity: 1.0,
-    credit: 'Z-Anatomy (CC BY 4.0)',
-    description: 'Sistema nervoso centrale e periferico: encefalo, midollo spinale e tronchi nervosi.'
-  },
-  {
-    id: 'pelle_corpo_esterno',
-    name: 'Pelle e Corpo Esterno',
-    fileName: 'pelle_e_corpo_esterno.glb',
-    pbrColor: 0xd29b7a, // Incarnato realistico
-    hasVertexColors: true, // Texture di colore del vertice Z-Anatomy per occhi, capelli e sfumature
-    roughness: 0.50,
-    metalness: 0.0,
-    defaultVisible: false,
-    initialLoad: true,
-    defaultOpacity: 0.25, // Opacità semitrasparente default 25%
-    credit: 'Z-Anatomy (CC BY 4.0)',
-    description: 'Superficie cutanea somatica esterna dell\'organismo (opacità predefinita al 25%).'
-  }
-];
-
-// Step discreti di opacità: 0=Off, 1=25%, 2=50%, 3=75%, 4=100%
-export const OPACITY_STEPS = [0, 0.25, 0.5, 0.75, 1.0];
+export { SYSTEM_CONFIGS, OPACITY_STEPS };
 
 /**
  * Converti opacità floating-point nello step discreto più vicino
@@ -148,14 +24,19 @@ function opacityToStep(opacity) {
 }
 
 export class GLBModelLoader {
-  constructor(scene, basePosition = new THREE.Vector3(0, 0, 0)) {
+  constructor(scene, basePosition = new THREE.Vector3(0, 0, 0), eventBus = null) {
     this.scene = scene;
     this.basePosition = basePosition;
-    this.loader = new GLTFLoader();
+    this.eventBus = eventBus;
+    this.assetManager = new AssetManager();
 
     this.rootGroup = new THREE.Group();
     this.rootGroup.position.copy(this.basePosition);
     this.scene.add(this.rootGroup);
+
+    this.materialPool = new Map();
+    this.cachedIntersectables = [];
+    this._intersectablesDirty = true;
 
     this.systems = {};
     for (const conf of SYSTEM_CONFIGS) {
@@ -172,7 +53,8 @@ export class GLBModelLoader {
         opacity: conf.defaultOpacity,
         step: initStep,
         group: null,
-        meshParts: []
+        meshParts: [],
+        pooledMaterials: new Set()
       };
     }
 
@@ -180,13 +62,21 @@ export class GLBModelLoader {
     this.onStateChangeCallback = null;
   }
 
+  invalidateIntersectablesCache() {
+    this._intersectablesDirty = true;
+  }
+
   setStateChangeCallback(cb) {
     this.onStateChangeCallback = cb;
   }
 
   notifyStateChange() {
+    const state = this.getSystemsState();
+    if (this.eventBus) {
+      this.eventBus.emit('systems:stateChanged', state);
+    }
     if (typeof this.onStateChangeCallback === 'function') {
-      this.onStateChangeCallback(this.getSystemsState());
+      this.onStateChangeCallback(state);
     }
   }
 
@@ -211,11 +101,14 @@ export class GLBModelLoader {
   }
 
   /**
-   * Carica tutti i modelli configurati all'avvio in sequenza ordinata,
-   * garantendo che tutte le texture e materiali siano compilati nella GPU.
+   * Carica i modelli configurati per l'avvio:
+   * con preloadAllSystems: false carica solo i 3 apparati principali (scheletrico, muscolare, visceri)
+   * e lascia gli altri 6 in caricamento on-demand.
    */
   async initInitialLayers(onProgressAll, onCompleteAll) {
-    const initialConfigs = SYSTEM_CONFIGS.filter(c => c.initialLoad);
+    const initialConfigs = ASSET_PATHS.preloadAllSystems
+      ? SYSTEM_CONFIGS
+      : SYSTEM_CONFIGS.filter(c => c.initialLoad);
     const total = initialConfigs.length;
 
     for (let i = 0; i < total; i++) {
@@ -252,6 +145,7 @@ export class GLBModelLoader {
       sys.visible = true;
       if (sys.group) sys.group.visible = true;
       this.applySystemOpacity(sys);
+      this.invalidateIntersectablesCache();
       this.notifyStateChange();
       if (onSuccess) onSuccess(sys.group);
       return;
@@ -263,49 +157,40 @@ export class GLBModelLoader {
     this.notifyStateChange();
 
     const fileName = sys.config.fileName;
-    const primaryPath = `./gib/${fileName}`;
-    const fallbackPath = `./glb/${fileName}`;
+    const primaryPath = `${ASSET_PATHS.primaryBasePath}${fileName}`;
+    const fallbackPath = `${ASSET_PATHS.legacyAliasPath}${fileName}`;
 
-    const handleModelLoaded = (gltf) => {
-      const model = gltf.scene;
-      model.position.set(0, 0, 0);
-      model.rotation.set(0, 0, 0);
-      model.scale.set(1, 1, 1);
+    this.assetManager.loadGLB(primaryPath, fallbackPath, onProgress)
+      .then((gltf) => {
+        const model = gltf.scene;
+        model.position.set(0, 0, 0);
+        model.rotation.set(0, 0, 0);
+        model.scale.set(1, 1, 1);
 
-      sys.meshParts = [];
-      this.processModelMeshes(model, sys);
-      this.applySystemOpacity(sys);
+        sys.meshParts = [];
+        sys.pooledMaterials.clear();
+        this.processModelMeshes(model, sys);
+        this.applySystemOpacity(sys);
 
-      this.rootGroup.add(model);
-      model.visible = sys.visible;
+        this.rootGroup.add(model);
+        model.visible = sys.visible;
 
-      sys.group = model;
-      sys.loaded = true;
-      sys.loading = false;
+        sys.group = model;
+        sys.loaded = true;
+        sys.loading = false;
 
-      this.notifyStateChange();
-      if (onSuccess) onSuccess(model);
-    };
-
-    this.loader.load(
-      primaryPath,
-      handleModelLoaded,
-      (xhr) => { if (onProgress && xhr.total > 0) onProgress((xhr.loaded / xhr.total) * 100); },
-      () => {
-        this.loader.load(
-          fallbackPath,
-          handleModelLoaded,
-          (xhr) => { if (onProgress && xhr.total > 0) onProgress((xhr.loaded / xhr.total) * 100); },
-          (err2) => {
-            console.error(`Impossibile caricare ${fileName}:`, err2);
-            sys.loading = false;
-            sys.visible = false;
-            this.notifyStateChange();
-            if (onError) onError(err2);
-          }
-        );
-      }
-    );
+        this.invalidateIntersectablesCache();
+        this.notifyStateChange();
+        if (onSuccess) onSuccess(model);
+      })
+      .catch((err) => {
+        console.error(`Impossibile caricare ${fileName}:`, err);
+        sys.loading = false;
+        sys.visible = false;
+        this.invalidateIntersectablesCache();
+        this.notifyStateChange();
+        if (onError) onError(err);
+      });
   }
 
   /**
@@ -407,15 +292,69 @@ export class GLBModelLoader {
     }
   }
 
+  getMaterialPoolKey(sourceMat, config, mesh) {
+    const hasVertexColor = !!(mesh && mesh.geometry && mesh.geometry.attributes && mesh.geometry.attributes.color);
+    const texKey = sourceMat.map ? `:tex:${sourceMat.map.uuid}` : '';
+    const vcKey = hasVertexColor ? ':vc' : '';
+
+    if (config.preserveColors) {
+      return `${config.id}:src:${sourceMat.uuid}${vcKey}`;
+    }
+
+    const matName = (sourceMat.name || '').toLowerCase();
+    let semantic = 'default';
+
+    if (config.id === 'pelle_corpo_esterno') {
+      if (matName.includes('black') || matName.includes('hair')) semantic = 'hair';
+      else if (matName.includes('nail')) semantic = 'nail';
+      else semantic = 'skin';
+    } else if (config.id === 'sistema_circolatorio') {
+      if (matName.includes('artery') || matName.includes('pulmonary artery')) semantic = 'artery';
+      else if (matName.includes('vein') || matName.includes('pulmonary vein')) semantic = 'vein';
+      else semantic = 'heart';
+    } else if (config.id === 'sistema_nervoso') {
+      if (matName.includes('nerve')) semantic = 'nerve';
+      else if (matName.includes('brain') || matName.includes('frontal') || matName.includes('cerebell') || matName.includes('lobe')) semantic = 'brain';
+      else if (matName.includes('white matter')) semantic = 'white_matter';
+      else if (matName.includes('eye') || matName.includes('iris')) semantic = 'eye';
+      else semantic = 'nerve_default';
+    } else if (config.id === 'inserzioni_muscolari') {
+      if (matName.includes('origin')) semantic = 'origin';
+      else if (matName.includes('end')) semantic = 'end';
+      else semantic = 'tendon';
+    } else {
+      if (matName.includes('cartilage')) semantic = 'cartilage';
+      else if (matName.includes('teeth')) semantic = 'teeth';
+      else semantic = 'bone';
+    }
+
+    return `${config.id}:${semantic}${vcKey}${texKey}`;
+  }
+
+  getPooledMaterial(sourceMat, config, mesh, sys) {
+    const key = this.getMaterialPoolKey(sourceMat, config, mesh);
+    let pooled = this.materialPool.get(key);
+    if (!pooled) {
+      pooled = sourceMat.clone();
+      this.applyPBRCorrectionToMaterial(pooled, config, mesh);
+      pooled.needsUpdate = true;
+      this.materialPool.set(key, pooled);
+    }
+    sys.pooledMaterials.add(pooled);
+    return pooled;
+  }
+
   processModelMeshes(model, sys) {
     const config = sys.config;
+    const rejectedMeshes = [];
     let partIdx = 1;
 
     model.traverse((child) => {
       if (!child.isMesh) return;
 
-      child.castShadow = true;
-      child.receiveShadow = true;
+      const allowShadow = Boolean(config.castShadow);
+      child.castShadow = allowShadow;
+      child.receiveShadow = allowShadow;
 
       if (!child.name || child.name.trim() === '') {
         child.name = `${config.name} ${partIdx++}`;
@@ -426,29 +365,23 @@ export class GLBModelLoader {
       if (!isPertinent) {
         child.visible = false;
         child.userData.excludeFromRaycast = true;
-        return; // non registrare in meshParts
+        rejectedMeshes.push(child);
+        return;
       }
 
-      // Clona i materiali per isolarli e configurare texture/PBR
+      // Assegna materiali condivisi dal pool semantico (riduce draw calls e allocazioni GPU)
       if (child.material) {
         if (Array.isArray(child.material)) {
-          child.material = child.material.map(m => {
-            const c = m.clone();
-            this.applyPBRCorrectionToMaterial(c, config, child);
-            c.needsUpdate = true;
-            return c;
-          });
+          child.material = child.material.map(m => this.getPooledMaterial(m, config, child, sys));
         } else {
-          child.material = child.material.clone();
-          this.applyPBRCorrectionToMaterial(child.material, config, child);
-          child.material.needsUpdate = true;
+          child.material = this.getPooledMaterial(child.material, config, child, sys);
         }
         child.userData.originalMaterial = child.material;
       }
 
       child.userData.systemId = config.id;
       child.userData.systemName = config.name;
-      child.userData.meshData = getGenericPartData(child.name, child);
+      child.userData.anatomyMeta = getAnatomyMetadataForMesh(child.name, config.id);
       child.userData.excludeFromRaycast = false;
 
       // Salva trasformazione iniziale per Reset (Tasto R)
@@ -461,6 +394,16 @@ export class GLBModelLoader {
 
       sys.meshParts.push(child);
     });
+
+    // Libera immediatamente dalla memoria GPU le geometrie duplicate scartate
+    for (const rejected of rejectedMeshes) {
+      if (rejected.geometry && typeof rejected.geometry.dispose === 'function') {
+        rejected.geometry.dispose();
+      }
+      if (rejected.parent) {
+        rejected.parent.remove(rejected);
+      }
+    }
   }
 
   applyPBRCorrectionToMaterial(mat, config, mesh = null) {
@@ -593,6 +536,7 @@ export class GLBModelLoader {
 
     if (sys.group) sys.group.visible = sys.visible;
     this.applySystemOpacity(sys);
+    this.invalidateIntersectablesCache();
     this.notifyStateChange();
   }
 
@@ -606,8 +550,10 @@ export class GLBModelLoader {
       this.loadSystem(systemId);
     } else if (sys.group) {
       sys.group.visible = visible;
+      this.invalidateIntersectablesCache();
       this.notifyStateChange();
     } else {
+      this.invalidateIntersectablesCache();
       this.notifyStateChange();
     }
   }
@@ -618,40 +564,58 @@ export class GLBModelLoader {
     sys.opacity = THREE.MathUtils.clamp(opacity, 0.0, 1.0);
     sys.step = opacityToStep(sys.opacity);
     this.applySystemOpacity(sys);
+    this.invalidateIntersectablesCache();
     this.notifyStateChange();
   }
 
   applySystemOpacity(sys) {
-    if (!sys || !sys.meshParts) return;
+    if (!sys) return;
     const op = sys.opacity;
     const isFullOpaque = (op >= 0.999);
 
-    sys.meshParts.forEach(mesh => {
-      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-      mats.forEach(mat => {
-        if (!mat) return;
-        if (isFullOpaque) {
-          mat.transparent = false;
-          mat.opacity = 1.0;
-          mat.depthWrite = true;
-        } else {
-          mat.transparent = true;
-          mat.opacity = op;
-          mat.depthWrite = false;
-        }
-        mat.needsUpdate = true;
-      });
-    });
+    const updateMat = (mat) => {
+      if (!mat) return;
+      if (isFullOpaque) {
+        mat.transparent = false;
+        mat.opacity = 1.0;
+        mat.depthWrite = true;
+      } else {
+        mat.transparent = true;
+        mat.opacity = op;
+        mat.depthWrite = false;
+      }
+      mat.needsUpdate = true;
+    };
+
+    sys.pooledMaterials.forEach(updateMat);
+
+    // Sincronizza eventuale clone temporaneo della mesh evidenziata se appartiene a questo apparato
+    if (this.selectedMesh && this.selectedMesh.userData.systemId === sys.config.id && this.selectedMesh.userData._highlightMat) {
+      const hm = this.selectedMesh.userData._highlightMat;
+      if (Array.isArray(hm)) hm.forEach(updateMat);
+      else updateMat(hm);
+    }
   }
 
   getIntersectableObjects() {
+    if (!this._intersectablesDirty) {
+      return this.cachedIntersectables;
+    }
+
     const list = [];
     for (const sys of Object.values(this.systems)) {
       if (sys.loaded && sys.visible && sys.group && sys.opacity > 0.05) {
-        list.push(...sys.meshParts.filter(m => !m.userData.excludeFromRaycast));
+        for (let i = 0; i < sys.meshParts.length; i++) {
+          const m = sys.meshParts[i];
+          if (!m.userData.excludeFromRaycast) {
+            list.push(m);
+          }
+        }
       }
     }
-    return list;
+    this.cachedIntersectables = list;
+    this._intersectablesDirty = false;
+    return this.cachedIntersectables;
   }
 
   highlightPart(partIdOrMesh, isSelected = false) {
@@ -660,45 +624,103 @@ export class GLBModelLoader {
     let targetMesh = null;
     if (typeof partIdOrMesh === 'string') {
       for (const sys of Object.values(this.systems)) {
-        const found = sys.meshParts.find(m =>
-          m.name === partIdOrMesh || m.userData.meshData?.id === partIdOrMesh
-        );
+        const found = sys.meshParts.find(m => m.name === partIdOrMesh);
         if (found) { targetMesh = found; break; }
       }
     } else if (partIdOrMesh && partIdOrMesh.isMesh) {
       targetMesh = partIdOrMesh;
     }
 
-    if (targetMesh && targetMesh.material) {
+    if (targetMesh && targetMesh.userData.originalMaterial) {
       this.selectedMesh = targetMesh;
-      const mats = Array.isArray(targetMesh.material) ? targetMesh.material : [targetMesh.material];
-      mats.forEach(mat => {
-        if (mat && mat.emissive) {
-          // Evidenziazione delicata, appena accennata (senza coprire il colore naturale del pezzo)
-          // Selezione (click): azzurro cielo soffuso a intensità 0.12
-          // Hover (passaggio mouse): chiarore leggerissimo a intensità 0.05
-          mat.emissive.setHex(isSelected ? 0x38bdf8 : 0x00e5ff);
-          mat.emissiveIntensity = isSelected ? 0.12 : 0.05;
-          mat.needsUpdate = true;
+
+      if (!targetMesh.userData._highlightMat) {
+        const orig = targetMesh.userData.originalMaterial;
+        targetMesh.userData._highlightMat = Array.isArray(orig)
+          ? orig.map(m => m.clone())
+          : orig.clone();
+      }
+
+      const origMat = targetMesh.userData.originalMaterial;
+      const hlMat = targetMesh.userData._highlightMat;
+      const syncAndTint = (h, o) => {
+        if (!h) return;
+        if (o) {
+          h.transparent = o.transparent;
+          h.opacity = o.opacity;
+          h.depthWrite = o.depthWrite;
         }
-      });
+        if (h.emissive) {
+          h.emissive.setHex(
+            isSelected ? INTERACTION_CONFIG.highlightSelectedHex : INTERACTION_CONFIG.highlightHoverHex
+          );
+          h.emissiveIntensity = isSelected
+            ? INTERACTION_CONFIG.highlightSelectedIntensity
+            : INTERACTION_CONFIG.highlightHoverIntensity;
+        }
+        h.needsUpdate = true;
+      };
+
+      if (Array.isArray(hlMat)) {
+        hlMat.forEach((h, idx) => syncAndTint(h, Array.isArray(origMat) ? origMat[idx] : origMat));
+      } else {
+        syncAndTint(hlMat, Array.isArray(origMat) ? origMat[0] : origMat);
+      }
+
+      targetMesh.material = hlMat;
     }
   }
 
   clearHighlight() {
-    if (this.selectedMesh && this.selectedMesh.material) {
-      const mats = Array.isArray(this.selectedMesh.material)
-        ? this.selectedMesh.material
-        : [this.selectedMesh.material];
-      mats.forEach(mat => {
-        if (mat && mat.emissive) {
-          mat.emissive.setHex(0x000000);
-          mat.emissiveIntensity = 0.0;
-          mat.needsUpdate = true;
-        }
-      });
+    if (this.selectedMesh && this.selectedMesh.userData.originalMaterial) {
+      this.selectedMesh.material = this.selectedMesh.userData.originalMaterial;
     }
     this.selectedMesh = null;
+  }
+
+  unloadSystem(systemId) {
+    const sys = this.systems[systemId];
+    if (!sys || !sys.loaded || !sys.group) return;
+
+    if (this.selectedMesh && this.selectedMesh.userData.systemId === systemId) {
+      this.clearHighlight();
+    }
+
+    for (const mesh of sys.meshParts) {
+      if (mesh.userData._highlightMat) {
+        const hm = mesh.userData._highlightMat;
+        if (Array.isArray(hm)) hm.forEach(m => AssetManager.disposeMaterial(m));
+        else AssetManager.disposeMaterial(hm);
+        mesh.userData._highlightMat = null;
+      }
+    }
+
+    AssetManager.disposeObject3D(sys.group, { disposeMaterials: false });
+    sys.pooledMaterials.forEach(mat => AssetManager.disposeMaterial(mat));
+    for (const [k, v] of this.materialPool.entries()) {
+      if (sys.pooledMaterials.has(v)) {
+        this.materialPool.delete(k);
+      }
+    }
+
+    sys.pooledMaterials.clear();
+    sys.meshParts = [];
+    sys.group = null;
+    sys.loaded = false;
+    sys.visible = false;
+    sys.step = 0;
+
+    this.invalidateIntersectablesCache();
+    this.notifyStateChange();
+  }
+
+  dispose() {
+    for (const id of Object.keys(this.systems)) {
+      this.unloadSystem(id);
+    }
+    if (this.rootGroup.parent) {
+      this.rootGroup.parent.remove(this.rootGroup);
+    }
   }
 
   resetAllTransforms() {

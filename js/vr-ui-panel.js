@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { SYSTEM_CONFIGS, OPACITY_STEPS } from './glb-loader.js';
+import { SYSTEM_CONFIGS, STEP_LABELS, VR_PANEL_CONFIG } from './config.js';
+import { AssetManager } from './core/asset-manager.js';
 
 /**
  * Pannelli 3D immersivi per WebXR:
@@ -7,15 +8,15 @@ import { SYSTEM_CONFIGS, OPACITY_STEPS } from './glb-loader.js';
  * 2. VRMedicalPanel (a destra): Scheda anatomica della struttura selezionata (Wikipedia IT)
  */
 
-const STEP_LABELS = ['Off', '25%', '50%', '75%', '100%'];
-
 export class VRLayersPanel {
-  constructor(scene, glbLoader) {
+  constructor(scene, glbLoader, eventBus = null) {
     this.scene = scene;
     this.glbLoader = glbLoader;
+    this.eventBus = eventBus;
 
-    this.canvasWidth = 1024;
-    this.canvasHeight = 1024;
+    const cfg = VR_PANEL_CONFIG.layersPanel;
+    this.canvasWidth = cfg.canvasSize;
+    this.canvasHeight = cfg.canvasSize;
     this.canvas = document.createElement('canvas');
     this.canvas.width = this.canvasWidth;
     this.canvas.height = this.canvasHeight;
@@ -26,22 +27,24 @@ export class VRLayersPanel {
     this.texture.magFilter = THREE.LinearFilter;
 
     this.group = new THREE.Group();
-    this.group.position.set(-0.95, 1.25, 0.25);
-    this.group.rotation.set(0, Math.PI / 4.8, 0);
+    this.group.position.set(...cfg.position);
+    this.group.rotation.set(...cfg.rotation);
 
     this.buttonHitRegions = [];
 
-    this.initMesh();
+    this.initMesh(cfg);
     this.render();
     this.scene.add(this.group);
 
-    if (this.glbLoader) {
+    if (this.eventBus) {
+      this.eventBus.on('systems:stateChanged', () => this.render());
+    } else if (this.glbLoader) {
       this.glbLoader.setStateChangeCallback(() => this.render());
     }
   }
 
-  initMesh() {
-    const panelGeo = new THREE.PlaneGeometry(0.78, 0.78);
+  initMesh(cfg = VR_PANEL_CONFIG.layersPanel) {
+    const panelGeo = new THREE.PlaneGeometry(...cfg.planeSize);
     const panelMat = new THREE.MeshBasicMaterial({
       map: this.texture,
       transparent: true,
@@ -54,7 +57,7 @@ export class VRLayersPanel {
     this.panelMesh.userData.panelInstance = this;
     this.group.add(this.panelMesh);
 
-    const frameGeo = new THREE.PlaneGeometry(0.80, 0.80);
+    const frameGeo = new THREE.PlaneGeometry(...cfg.frameSize);
     const frameMat = new THREE.MeshStandardMaterial({ color: 0x070e1b, metalness: 0.7, roughness: 0.3 });
     const frameMesh = new THREE.Mesh(frameGeo, frameMat);
     frameMesh.position.z = -0.005;
@@ -289,16 +292,24 @@ export class VRLayersPanel {
     }
     return false;
   }
+
+  dispose() {
+    if (this.texture) this.texture.dispose();
+    if (this.group) AssetManager.disposeObject3D(this.group);
+  }
 }
 
 /**
  * VRMedicalPanel: Scheda clinica con Wikipedia IT
  */
 export class VRMedicalPanel {
-  constructor(scene) {
+  constructor(scene, eventBus = null) {
     this.scene = scene;
-    this.canvasWidth = 1024;
-    this.canvasHeight = 800;
+    this.eventBus = eventBus;
+    const cfg = VR_PANEL_CONFIG.medicalPanel;
+
+    this.canvasWidth = cfg.canvasWidth;
+    this.canvasHeight = cfg.canvasHeight;
 
     this.canvas = document.createElement('canvas');
     this.canvas.width = this.canvasWidth;
@@ -310,21 +321,25 @@ export class VRMedicalPanel {
     this.texture.magFilter = THREE.LinearFilter;
 
     this.group = new THREE.Group();
-    this.group.position.set(0.95, 1.25, 0.25);
-    this.group.rotation.set(0, -Math.PI / 4.8, 0);
+    this.group.position.set(...cfg.position);
+    this.group.rotation.set(...cfg.rotation);
 
-    this.initMesh();
+    this.initMesh(cfg);
     this.renderDefaultMessage();
     this.scene.add(this.group);
+
+    if (this.eventBus) {
+      this.eventBus.on('organ:wikiLoaded', (wikiData) => this.updatePanel(wikiData));
+    }
   }
 
-  initMesh() {
-    const panelGeo = new THREE.PlaneGeometry(0.78, 0.61);
+  initMesh(cfg = VR_PANEL_CONFIG.medicalPanel) {
+    const panelGeo = new THREE.PlaneGeometry(...cfg.planeSize);
     const panelMat = new THREE.MeshBasicMaterial({ map: this.texture, transparent: true, opacity: 0.96, side: THREE.DoubleSide });
     this.panelMesh = new THREE.Mesh(panelGeo, panelMat);
     this.group.add(this.panelMesh);
 
-    const frameGeo = new THREE.PlaneGeometry(0.80, 0.63);
+    const frameGeo = new THREE.PlaneGeometry(...cfg.frameSize);
     const frameMat = new THREE.MeshStandardMaterial({ color: 0x070e1b, metalness: 0.7, roughness: 0.3 });
     const frameMesh = new THREE.Mesh(frameGeo, frameMat);
     frameMesh.position.z = -0.005;
@@ -499,5 +514,10 @@ export class VRMedicalPanel {
       }
     }
     ctx.fillText(line, x, y);
+  }
+
+  dispose() {
+    if (this.texture) this.texture.dispose();
+    if (this.group) AssetManager.disposeObject3D(this.group);
   }
 }
