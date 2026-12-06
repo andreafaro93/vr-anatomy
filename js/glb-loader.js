@@ -180,6 +180,13 @@ export class GLBModelLoader {
         sys.loading = false;
 
         this.invalidateIntersectablesCache();
+        if (this.eventBus && gltf.animations && gltf.animations.length > 0) {
+          this.eventBus.emit('systems:gltfLoaded', {
+            systemId,
+            model,
+            animations: gltf.animations
+          });
+        }
         this.notifyStateChange();
         if (onSuccess) onSuccess(model);
       })

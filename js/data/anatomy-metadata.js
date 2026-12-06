@@ -1,6 +1,7 @@
 /**
  * Registro metadati anatomici estensibile (metadata-driven).
- * Predisposto per associare animazioni procedurali o GLTF a specifici organi o apparati.
+ * Ogni voce può dichiarare opzionalmente un array `animations: []` per agganciare
+ * animazioni procedurali (es. battito cardiaco, respirazione, vista esplosa) o clip GLTF.
  */
 
 export const ANATOMY_METADATA = {
@@ -36,4 +37,17 @@ export function getAnatomyMetadataForMesh(meshName, systemId = null) {
     }
   }
   return { id: null, systemId, animations: [] };
+}
+
+/**
+ * Restituisce tutte le animazioni dichiarate nei metadati per uno specifico apparato.
+ */
+export function getDeclaredAnimationsForSystem(systemId) {
+  const result = [];
+  for (const entry of Object.values(ANATOMY_METADATA)) {
+    if (entry.systemId === systemId && Array.isArray(entry.animations)) {
+      result.push(...entry.animations);
+    }
+  }
+  return result;
 }

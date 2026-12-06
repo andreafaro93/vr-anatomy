@@ -4,6 +4,8 @@ import { VRButton } from 'three/addons/webxr/VRButton.js';
 
 import { RENDERER_CONFIG, CAMERA_CONFIG } from './config.js';
 import { EventBus } from './core/event-bus.js';
+import { UpdateManager } from './core/update-manager.js';
+import { AnimationManager } from './animation/animation-manager.js';
 import { LabScene } from './lab-scene.js';
 import { GLBModelLoader } from './glb-loader.js';
 import { VRLayersPanel, VRMedicalPanel } from './vr-ui-panel.js';
@@ -20,6 +22,8 @@ class AnatomyVRApp {
   constructor() {
     this.container = document.getElementById('canvas-container');
     this.eventBus = new EventBus();
+    this.updateManager = new UpdateManager();
+    this.clock = new THREE.Clock();
     this.shadowUpdateReasons = new Set();
 
     this.initThree();
@@ -127,6 +131,21 @@ class AnatomyVRApp {
     this.interaction.addIntersectableProvider(this.glbLoader);
     this.interaction.addUIInteractable(this.vrLayersPanel.panelMesh);
     this.interaction.addUIInteractable(this.vrMedicalPanel.panelMesh);
+
+    this.animationManager = new AnimationManager(this.eventBus);
+
+    // Registra i moduli animati/interattivi nel sistema centralizzato Tick/Delta
+    this.updateManager.register('interaction', (_delta, elapsedTime) => {
+      this.interaction.update(elapsedTime);
+    }, { priority: 10 });
+
+    this.updateManager.register('animations', (delta, elapsedTime) => {
+      this.animationManager.update(delta, elapsedTime);
+    }, { priority: 20 });
+
+    this.updateManager.register('lab-environment', (delta, elapsedTime) => {
+      this.lab.update(delta, elapsedTime);
+    }, { priority: 30 });
   }
 
   initControllers() {
@@ -250,9 +269,10 @@ class AnatomyVRApp {
   }
 
   renderLoop(time, frame) {
-    const timeSec = time * 0.001;
-    this.lab.update(timeSec);
-    this.interaction.update(timeSec);
+    const delta = this.clock.getDelta();
+    const elapsedTime = this.clock.elapsedTime;
+
+    this.updateManager.update(delta, elapsedTime, frame);
 
     if (!this.renderer.xr.isPresenting) {
       if (this.controls.enabled) this.controls.update();

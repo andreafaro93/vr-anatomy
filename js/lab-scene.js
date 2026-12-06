@@ -174,9 +174,9 @@ export class LabScene {
     this.scene.add(this.particles);
   }
 
-  update(time) {
+  update(delta, elapsedTime) {
     if (this.particles) {
-      this.particles.rotation.y = time * LAB_SCENE_CONFIG.particleRotationSpeed;
+      this.particles.rotation.y = elapsedTime * LAB_SCENE_CONFIG.particleRotationSpeed;
     }
   }
 
