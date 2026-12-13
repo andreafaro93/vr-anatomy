@@ -71,7 +71,9 @@ export class InteractionManager {
     this._deltaMove = new THREE.Vector3();
     this._box3 = new THREE.Box3();
     this._boxCenter = new THREE.Vector3();
+    this._boxSize = new THREE.Vector3();
     this._dollyDir = new THREE.Vector3();
+    this._preFocusCamera = null;
 
     if (this.eventBus) {
       this.eventBus.on('systems:stateChanged', () => {
@@ -560,7 +562,7 @@ export class InteractionManager {
     }
   }
 
-  selectObject(mesh) {
+  selectObject(mesh, organKey = null) {
     if (!mesh) return;
 
     this.selectedMesh = mesh;
@@ -573,6 +575,8 @@ export class InteractionManager {
       id: rawName,
       name: cleanName,
       rawName: rawName,
+      organKey: organKey,
+      systemId: mesh.userData.systemId || null,
       system: mesh.userData.systemName || 'Z-Anatomy',
       anatomyMeta: mesh.userData.anatomyMeta || null,
       mesh: mesh
@@ -584,6 +588,46 @@ export class InteractionManager {
     if (typeof this.onSelect === 'function') {
       this.onSelect(data, mesh);
     }
+  }
+
+  /**
+   * Centra camera e pivot di OrbitControls sul Box3 di un organo isolato.
+   */
+  focusCameraOnBox(box3) {
+    if (!box3 || box3.isEmpty() || this.renderer.xr.isPresenting) return;
+
+    if (!this._preFocusCamera && this.controls) {
+      this._preFocusCamera = {
+        position: this.camera.position.clone(),
+        target: this.controls.target.clone()
+      };
+    }
+
+    box3.getCenter(this._boxCenter);
+    box3.getSize(this._boxSize);
+
+    const radius = Math.max(this._boxSize.length() * 0.5, 0.08);
+    const idealDist = THREE.MathUtils.clamp(radius * 2.8, 0.35, 3.6);
+
+    if (this.controls) {
+      this._dollyDir.subVectors(this.camera.position, this.controls.target).normalize();
+      if (this._dollyDir.lengthSq() < 0.0001) {
+        this._dollyDir.set(0, 0.15, 1).normalize();
+      }
+      this.controls.target.copy(this._boxCenter);
+      this.camera.position.copy(this._boxCenter).addScaledVector(this._dollyDir, idealDist);
+      this.controls.update();
+    }
+  }
+
+  restoreCameraFocus() {
+    if (!this._preFocusCamera || this.renderer.xr.isPresenting) return;
+    if (this.controls) {
+      this.camera.position.copy(this._preFocusCamera.position);
+      this.controls.target.copy(this._preFocusCamera.target);
+      this.controls.update();
+    }
+    this._preFocusCamera = null;
   }
 
   update(time) {

@@ -63,26 +63,78 @@
     </div>
   </header>
 
-  <!-- Pannello UI Flottante Sinistro: Controllo dei 9 Apparati con Lazy Loading e Controlli Step -->
+  <!-- Pannello UI Flottante Sinistro: Ricerca Organi, Peeling Profondità, Apparati & Sistemi -->
   <aside class="layers-panel" id="layers-panel">
     <div class="layers-header">
       <div class="layers-title">
-        <h2>Apparati Anatomici</h2>
-        <span>9 Livelli Interattivi</span>
+        <h2>Apparati &amp; Sistemi</h2>
+        <span>13 Livelli Anatomici</span>
       </div>
       <div class="layers-header-right">
         <div class="quick-actions">
           <button class="quick-btn" id="btn-quick-reset-pos" title="Ripristina posizioni originali (R)">Ripristina (R)</button>
-          <button class="quick-btn" id="btn-quick-all" title="Mostra tutti gli apparati">Tutti ON</button>
+          <button class="quick-btn" id="btn-quick-all" title="Mostra tutti gli apparati e sistemi">Tutti ON</button>
           <button class="quick-btn" id="btn-quick-reset" title="Ripristina configurazione iniziale">Reset</button>
         </div>
         <button class="mobile-panel-close" id="btn-close-layers" aria-label="Chiudi pannello apparati">✕</button>
       </div>
     </div>
 
-    <!-- Lista dei 9 Apparati -->
+    <!-- Barra di Ricerca Singolo Organo con Autocompletamento -->
+    <div class="organ-search-box" id="organ-search-box">
+      <div class="search-input-wrap">
+        <span class="search-icon">🔍</span>
+        <input
+          type="search"
+          id="organ-search-input"
+          class="organ-search-input"
+          placeholder="Cerca organo (es. Cuore, Polmoni, Femore)..."
+          autocomplete="off"
+          aria-label="Cerca organo anatomico"
+        >
+        <button class="search-clear-btn hidden" id="btn-clear-search" title="Pulisci ricerca">✕</button>
+      </div>
+      <div class="organ-search-results hidden" id="organ-search-results"></div>
+    </div>
+
+    <!-- Slider Unico Profondità Strati (Peeling Anatomico) -->
+    <div class="peeling-control-box" id="peeling-control-box">
+      <div class="peeling-header">
+        <span class="peeling-title">🧬 Profondità Strati (Peeling)</span>
+        <span class="peeling-value" id="peeling-label">5.0 — Visceri &amp; Scheletro</span>
+      </div>
+      <input
+        type="range"
+        id="peeling-slider"
+        class="peeling-slider"
+        min="1"
+        max="5"
+        step="0.5"
+        value="5"
+        aria-label="Profondità strati anatomici"
+      >
+      <div class="peeling-scale">
+        <span>Pelle</span>
+        <span>Sup.</span>
+        <span>Int.</span>
+        <span>Prof.</span>
+        <span>Core</span>
+      </div>
+    </div>
+
+    <!-- Schede Distinte: Apparati (6) e Sistemi (7) -->
+    <div class="category-tabs" id="category-tabs">
+      <button class="category-tab active" data-category="apparato" id="cat-tab-apparato">
+        🫀 Apparati <span class="cat-count" id="count-apparato">6</span>
+      </button>
+      <button class="category-tab" data-category="sistema" id="cat-tab-sistema">
+        🦴 Sistemi <span class="cat-count" id="count-sistema">7</span>
+      </button>
+    </div>
+
+    <!-- Lista Apparati o Sistemi -->
     <div class="layers-list" id="layers-list">
-      <!-- Generato dinamicamente da app.js -->
+      <!-- Generato dinamicamente da hud-controller.js -->
     </div>
 
     <!-- Sezione CREDITS Obbligatoria Z-Anatomy CC BY 4.0 -->
@@ -96,25 +148,54 @@
     </div>
   </aside>
 
-  <!-- Scheda Descrittiva Wikipedia Destra (HUD Informativo di Ispezione) -->
+  <!-- Banner Flottante Modalità Isola Organo -->
+  <div class="isolation-banner hidden" id="isolation-banner">
+    <div class="isolation-info">
+      <span class="isolation-dot"></span>
+      <span>Isolato: <strong id="isolation-organ-name">Organo</strong></span>
+    </div>
+    <div class="isolation-controls">
+      <label class="ghost-toggle-label" title="Mostra il resto del corpo al 5% semitrasparente">
+        <input type="checkbox" id="toggle-banner-ghost">
+        <span>Ghost 5%</span>
+      </label>
+      <button class="btn-show-all" id="btn-banner-exit-isolation">👁️ Mostra tutto</button>
+    </div>
+  </div>
+
+  <!-- Scheda Descrittiva Wiki Interna / Wikipedia Destra (HUD Informativo di Ispezione) -->
   <aside class="medical-panel" id="medical-panel">
     <div class="panel-header">
       <div>
         <span class="system-tag" id="panel-system">Z-ANATOMY</span>
         <h2 class="organ-name" id="panel-name">Laboratorio Anatomico</h2>
-        <div class="latin-name" id="panel-wiki-desc">Tocca o clicca su una struttura per visualizzarne la voce Wikipedia in italiano</div>
+        <div class="latin-name" id="panel-wiki-desc">Tocca o clicca su una struttura per ispezionarla</div>
       </div>
       <button class="mobile-panel-close" id="btn-close-medical" aria-label="Chiudi scheda descrittiva">✕</button>
     </div>
 
     <div class="wiki-summary-box">
-      <div class="wiki-badge">DESCRIZIONE ANATOMICA (WIKIPEDIA)</div>
+      <div class="wiki-badge" id="panel-wiki-badge">WIKI INTERNA / WIKIPEDIA</div>
       <p class="description-text" id="panel-description">
-        Clicca o afferra qualsiasi osso, muscolo, viscere o vaso per isolarlo e visualizzare il testo riassuntivo aggiornato da Wikipedia in italiano.
+        All'avvio è visibile lo Scheletro. Usa le schede Apparati/Sistemi, lo slider Profondità Strati o la barra di ricerca per esplorare ogni organo.
       </p>
+      <div class="wiki-subsection hidden" id="panel-anatomy-block">
+        <h4>Anatomia</h4>
+        <p class="description-text" id="panel-anatomy-text"></p>
+      </div>
+      <div class="wiki-subsection hidden" id="panel-physiology-block">
+        <h4>Fisiologia</h4>
+        <p class="description-text" id="panel-physiology-text"></p>
+      </div>
     </div>
 
     <div class="panel-actions">
+      <button class="btn-isolate hidden" id="btn-isolate-selected" title="Isola questa parte centrando camera e baricentro">
+        <span>🎯</span> Isola Organo
+      </button>
+      <button class="btn-show-all-panel hidden" id="btn-exit-isolation" title="Ripristina la vista precedente">
+        <span>👁️</span> Mostra tutto
+      </button>
       <button class="btn-tts" id="btn-tts" title="Ascolta spiegazione vocale">
         <span>🔊</span> Ascolta Descrizione
       </button>

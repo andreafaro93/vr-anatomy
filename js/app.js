@@ -10,7 +10,10 @@ import { LabScene } from './lab-scene.js';
 import { GLBModelLoader } from './glb-loader.js';
 import { VRLayersPanel, VRMedicalPanel } from './vr-ui-panel.js';
 import { InteractionManager } from './interaction-manager.js';
+import { WikiService } from './services/wiki-service.js';
 import { TTSService } from './services/tts-service.js';
+import { OrganIndex } from './data/organ-index.js';
+import { normalizeOrganKey } from './data/anatomy-metadata.js';
 import { HUDController } from './ui/hud-controller.js';
 import { TouchUIController } from './ui/touch-ui-controller.js';
 import { TutorialController } from './ui/tutorial-controller.js';
@@ -31,6 +34,10 @@ class AnatomyVRApp {
     this.initControllers();
     this.initGlobalShortcuts();
     this.initShadowManagement();
+    this.initIsolationEvents();
+
+    // Carica subito la wiki interna in background
+    this.wikiService.loadLocalWiki();
 
     this.startInitialLoad();
     this.renderer.setAnimationLoop((time, frame) => this.renderLoop(time, frame));
@@ -108,12 +115,17 @@ class AnatomyVRApp {
     const originPos = this.lab.getPedestalTopPosition();
 
     this.glbLoader = new GLBModelLoader(this.scene, originPos, this.eventBus);
+    this.wikiService = new WikiService(this.eventBus);
+    this.organIndex = new OrganIndex({
+      glbLoader: this.glbLoader,
+      wikiService: this.wikiService,
+      eventBus: this.eventBus
+    });
 
-    this.vrLayersPanel = new VRLayersPanel(this.scene, this.glbLoader, this.eventBus);
+    this.vrLayersPanel = new VRLayersPanel(this.scene, this.glbLoader, this.eventBus, this.organIndex);
     this.vrMedicalPanel = new VRMedicalPanel(this.scene, this.eventBus);
     this.vrLayersPanel.medicalPanel = this.vrMedicalPanel;
 
-    // Nascondi pannelli VR 3D su desktop
     this.vrLayersPanel.group.visible = false;
     this.vrMedicalPanel.group.visible = false;
 
@@ -134,7 +146,6 @@ class AnatomyVRApp {
 
     this.animationManager = new AnimationManager(this.eventBus);
 
-    // Registra i moduli animati/interattivi nel sistema centralizzato Tick/Delta
     this.updateManager.register('interaction', (_delta, elapsedTime) => {
       this.interaction.update(elapsedTime);
     }, { priority: 10 });
@@ -153,9 +164,13 @@ class AnatomyVRApp {
 
     this.hudController = new HUDController({
       glbLoader: this.glbLoader,
+      organIndex: this.organIndex,
+      wikiService: this.wikiService,
       eventBus: this.eventBus,
       ttsService: this.ttsService,
-      onResetTransforms: () => this.resetTransforms()
+      onResetTransforms: () => this.resetTransforms(),
+      onIsolateOrgan: (target, opts) => this.isolateOrgan(target, opts),
+      onExitIsolation: () => this.exitIsolation()
     });
 
     this.touchUIController = new TouchUIController({
@@ -170,18 +185,80 @@ class AnatomyVRApp {
     });
   }
 
+  initIsolationEvents() {
+    this.eventBus.on('organ:isolateRequested', ({ target, organKey, ghostMode }) => {
+      this.isolateOrgan(target, { organKey, ghostMode });
+    });
+    this.eventBus.on('organ:exitIsolationRequested', () => {
+      this.exitIsolation();
+    });
+  }
+
+  /**
+   * Ricerca / Isolamento Organo con caricamento automatico On-Demand se necessario
+   * e inquadratura camera + baricentro su Box3.
+   */
+  async isolateOrgan(organIdOrMesh, { organKey = null, ghostMode = null } = {}) {
+    if (!organIdOrMesh) return null;
+
+    let targetMeshes = [];
+    let resolvedKey = organKey;
+    let resolvedTitle = '';
+
+    if (typeof organIdOrMesh === 'string') {
+      const entry = this.organIndex.getEntry(organIdOrMesh);
+      if (!entry) return null;
+
+      resolvedKey = entry.id;
+      resolvedTitle = entry.title;
+
+      // Se l'organo appartiene a un apparato On-Demand non ancora caricato, scaricalo prima
+      if (!entry.loaded || entry.meshes.length === 0) {
+        await this.glbLoader.loadSystem(entry.systemId);
+        this.organIndex.rebuild();
+        const refreshed = this.organIndex.getEntry(entry.id);
+        targetMeshes = refreshed ? refreshed.meshes : [];
+      } else {
+        targetMeshes = entry.meshes;
+      }
+    } else if (organIdOrMesh.isMesh) {
+      targetMeshes = [organIdOrMesh];
+      resolvedKey = organKey || normalizeOrganKey(organIdOrMesh.name);
+      resolvedTitle = organIdOrMesh.name;
+    }
+
+    if (!targetMeshes || targetMeshes.length === 0) return null;
+
+    const box3 = this.glbLoader.isolateOrgan(targetMeshes, {
+      organKey: resolvedKey,
+      organTitle: resolvedTitle,
+      ghostMode
+    });
+
+    this.interaction.selectObject(targetMeshes[0], resolvedKey);
+    if (box3) {
+      this.interaction.focusCameraOnBox(box3);
+    }
+    this.requestShadowUpdate();
+    return box3;
+  }
+
+  exitIsolation() {
+    this.glbLoader.exitIsolation();
+    this.interaction.restoreCameraFocus();
+    this.requestShadowUpdate();
+  }
+
   initShadowManagement() {
     this.eventBus.on('systems:stateChanged', () => this.requestShadowUpdate());
     this.eventBus.on('scene:meshTransformed', () => this.requestShadowUpdate());
     this.eventBus.on('scene:transformsReset', () => this.requestShadowUpdate());
+    this.eventBus.on('scene:isolationChanged', () => this.requestShadowUpdate());
     this.eventBus.on('shadow:continuous', ({ reason, active }) => {
       this.setContinuousShadowUpdates(reason, active);
     });
   }
 
-  /**
-   * Abilita/disabilita l'aggiornamento continuo delle ombre (es. durante animazioni nella Fase 3).
-   */
   setContinuousShadowUpdates(reason, active) {
     if (!reason) return;
     if (active) this.shadowUpdateReasons.add(reason);
@@ -192,7 +269,6 @@ class AnatomyVRApp {
   updateShadowMapPolicy() {
     if (!this.renderer || !this.renderer.shadowMap) return;
     const isVR = Boolean(this.renderer.xr.isPresenting);
-    // In VR le ombre si aggiornano solo on-demand, a meno che un'animazione attiva non richieda autoUpdate
     this.renderer.shadowMap.autoUpdate = !isVR || this.shadowUpdateReasons.size > 0;
   }
 
@@ -239,6 +315,8 @@ class AnatomyVRApp {
             console.warn('Compilazione GPU:', e);
           }
         }
+
+        this.organIndex.rebuild();
 
         setTimeout(() => {
           if (loaderElem) loaderElem.classList.add('hidden');

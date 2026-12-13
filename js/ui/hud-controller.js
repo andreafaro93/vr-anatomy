@@ -1,25 +1,45 @@
-import { SYSTEM_CONFIGS, STEP_LABELS } from '../config.js';
-import { cleanAnatomyName, fetchWikipediaIT } from '../wikipedia-service.js';
+import { SYSTEM_CONFIGS, STEP_LABELS, PEELING_LEVELS } from '../config.js';
 
 /**
  * Controller dell'interfaccia DOM principale:
- * - Pannello sinistro dei 9 apparati con step opacità e toggle ON/OFF
- * - Pannello destro della scheda anatomica Wikipedia + TTS
- * - Gestione drawer/bottom-sheet su schermi mobile/tablet
+ * - Schede separate "Apparati" (6) e "Sistemi" (7)
+ * - Slider Profondità Strati (Peeling) + 3 sottostrati Sistema Muscolare
+ * - Ricerca Organi con autocompletamento + Modalità Isola Organo ("Mostra tutto" / "Ghost 5%")
+ * - Scheda destra con Wiki Interna (organ-wiki.json) prioritaria e fallback Wikipedia IT + TTS
  */
 export class HUDController {
-  constructor({ glbLoader, eventBus, ttsService, onResetTransforms }) {
+  constructor({
+    glbLoader,
+    organIndex,
+    wikiService,
+    eventBus,
+    ttsService,
+    onResetTransforms,
+    onIsolateOrgan,
+    onExitIsolation
+  }) {
     this.glbLoader = glbLoader;
+    this.organIndex = organIndex;
+    this.wikiService = wikiService;
     this.eventBus = eventBus;
     this.ttsService = ttsService;
     this.onResetTransforms = onResetTransforms;
+    this.onIsolateOrgan = onIsolateOrgan;
+    this.onExitIsolation = onExitIsolation;
+
     this.currentData = null;
+    this.currentTTS = '';
+    this.activeCategory = 'apparato';
 
     this.layersPanel = document.getElementById('layers-panel');
     this.medicalPanel = document.getElementById('medical-panel');
     this.btnMobileLayers = document.getElementById('btn-mobile-layers');
     this.btnMobileMedical = document.getElementById('btn-mobile-medical');
 
+    this.initCategoryTabs();
+    this.initPeelingControl();
+    this.initSearchControl();
+    this.initIsolationControls();
     this.initLayersPanel();
     this.initMobilePanels();
     this.initTTS();
@@ -31,6 +51,176 @@ export class HUDController {
     this.eventBus.on('systems:stateChanged', () => this.updateUIFromState());
     this.eventBus.on('organ:selected', ({ data, mesh }) => this.handlePartSelected(data, mesh));
     this.eventBus.on('scene:transformsReset', () => this.showResetFeedback());
+    this.eventBus.on('scene:peelingChanged', (depthVal) => this.syncPeelingSlider(depthVal));
+    this.eventBus.on('scene:isolationChanged', (isoState) => this.syncIsolationUI(isoState));
+  }
+
+  initCategoryTabs() {
+    const tabBtns = document.querySelectorAll('.category-tab[data-category]');
+    tabBtns.forEach(btn => {
+      btn.addEventListener('click', () => {
+        this.activeCategory = btn.getAttribute('data-category') || 'apparato';
+        tabBtns.forEach(b => b.classList.toggle('active', b === btn));
+        this.applyCategoryFilter();
+      });
+    });
+  }
+
+  applyCategoryFilter() {
+    const items = document.querySelectorAll('#layers-list .layer-item[data-category]');
+    items.forEach(el => {
+      const cat = el.getAttribute('data-category');
+      el.classList.toggle('hidden', cat !== this.activeCategory);
+    });
+  }
+
+  initPeelingControl() {
+    const slider = document.getElementById('peeling-slider');
+    if (!slider) return;
+
+    const applyValue = (val) => {
+      this.syncPeelingSlider(val);
+      this.glbLoader.setPeelingDepth(val);
+    };
+
+    slider.addEventListener('input', (e) => applyValue(parseFloat(e.target.value)));
+  }
+
+  syncPeelingSlider(depthVal) {
+    const slider = document.getElementById('peeling-slider');
+    const label = document.getElementById('peeling-label');
+    if (slider) slider.value = String(depthVal);
+    if (label) {
+      const found = PEELING_LEVELS.find(l => Math.abs(l.value - depthVal) < 0.05);
+      label.textContent = found ? found.label : `Liv. ${depthVal}`;
+    }
+  }
+
+  initSearchControl() {
+    const input = document.getElementById('organ-search-input');
+    const clearBtn = document.getElementById('btn-clear-search');
+    const resultsBox = document.getElementById('organ-search-results');
+    const searchWrapper = document.getElementById('organ-search-box');
+
+    if (!input || !resultsBox) return;
+
+    const renderResults = (query) => {
+      if (!this.organIndex) return;
+      const matches = this.organIndex.search(query, { limit: 25 });
+      resultsBox.innerHTML = '';
+
+      if (matches.length === 0) {
+        resultsBox.innerHTML = '<div class="search-result-item"><span class="search-result-sub">Nessun organo trovato</span></div>';
+        resultsBox.classList.remove('hidden');
+        return;
+      }
+
+      matches.forEach(entry => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'search-result-item';
+        const statusBadge = entry.loaded
+          ? '<span class="loaded-badge">Pronto</span>'
+          : '<span class="on-demand-badge">On-demand</span>';
+
+        btn.innerHTML = `
+          <div class="search-result-main">
+            <span class="search-result-title">${entry.title}</span>
+            <span class="search-result-sub">${entry.systemName}</span>
+          </div>
+          ${statusBadge}
+        `;
+
+        btn.addEventListener('click', () => {
+          resultsBox.classList.add('hidden');
+          input.value = entry.title;
+          if (clearBtn) clearBtn.classList.remove('hidden');
+          if (typeof this.onIsolateOrgan === 'function') {
+            this.onIsolateOrgan(entry.id);
+          }
+        });
+
+        resultsBox.appendChild(btn);
+      });
+
+      resultsBox.classList.remove('hidden');
+    };
+
+    input.addEventListener('input', () => {
+      const q = input.value;
+      if (clearBtn) clearBtn.classList.toggle('hidden', q.trim().length === 0);
+      renderResults(q);
+    });
+
+    input.addEventListener('focus', () => {
+      renderResults(input.value);
+    });
+
+    if (clearBtn) {
+      clearBtn.addEventListener('click', () => {
+        input.value = '';
+        clearBtn.classList.add('hidden');
+        resultsBox.classList.add('hidden');
+      });
+    }
+
+    document.addEventListener('click', (e) => {
+      if (searchWrapper && !searchWrapper.contains(e.target)) {
+        resultsBox.classList.add('hidden');
+      }
+    });
+  }
+
+  initIsolationControls() {
+    const btnIsolateSelected = document.getElementById('btn-isolate-selected');
+    const btnExitPanel = document.getElementById('btn-exit-isolation');
+    const btnBannerExit = document.getElementById('btn-banner-exit-isolation');
+    const toggleGhost = document.getElementById('toggle-banner-ghost');
+
+    if (btnIsolateSelected) {
+      btnIsolateSelected.addEventListener('click', () => {
+        if (this.currentData && this.currentData.mesh && typeof this.onIsolateOrgan === 'function') {
+          this.onIsolateOrgan(this.currentData.mesh, { organKey: this.currentData.organKey });
+        }
+      });
+    }
+
+    const exitFn = () => {
+      if (typeof this.onExitIsolation === 'function') {
+        this.onExitIsolation();
+      }
+    };
+
+    if (btnExitPanel) btnExitPanel.addEventListener('click', exitFn);
+    if (btnBannerExit) btnBannerExit.addEventListener('click', exitFn);
+
+    if (toggleGhost) {
+      toggleGhost.addEventListener('change', (e) => {
+        this.glbLoader.setIsolationGhostMode(e.target.checked);
+      });
+    }
+  }
+
+  syncIsolationUI(isoState) {
+    const banner = document.getElementById('isolation-banner');
+    const nameEl = document.getElementById('isolation-organ-name');
+    const btnExitPanel = document.getElementById('btn-exit-isolation');
+    const toggleGhost = document.getElementById('toggle-banner-ghost');
+
+    if (!isoState) return;
+
+    if (isoState.active) {
+      if (banner) banner.classList.remove('hidden');
+      if (nameEl) nameEl.textContent = isoState.organTitle || 'Organo';
+      if (btnExitPanel) btnExitPanel.classList.remove('hidden');
+      if (toggleGhost) toggleGhost.checked = Boolean(isoState.ghostMode);
+      if (window.innerWidth <= 950) {
+        this.setMobilePanelState('layers', false);
+      }
+    } else {
+      if (banner) banner.classList.add('hidden');
+      if (btnExitPanel) btnExitPanel.classList.add('hidden');
+    }
   }
 
   initLayersPanel() {
@@ -42,19 +232,27 @@ export class HUDController {
       const item = document.createElement('div');
       item.className = 'layer-item';
       item.id = `layer-item-${conf.id}`;
+      item.setAttribute('data-category', conf.category);
 
       const hexColor = `#${conf.pbrColor ? conf.pbrColor.toString(16).padStart(6, '0') : '00e5ff'}`;
       const initStep = conf.defaultVisible
-        ? (conf.id === 'pelle_corpo_esterno' ? 1 : 4)
+        ? (conf.id === 'apparato_tegumentario' ? 1 : 4)
         : 0;
       const initLabel = STEP_LABELS[initStep];
 
-      const stepControlHTML = conf.id === 'scheletrico' ? '' : `
+      const stepControlHTML = conf.skeletonOnly ? '' : `
         <div class="step-control">
           <button class="step-btn step-minus" data-system="${conf.id}" title="Riduci opacità">−</button>
           <span class="step-label" id="step-label-${conf.id}">${initLabel}</span>
           <button class="step-btn step-plus" data-system="${conf.id}" title="Aumenta opacità">+</button>
         </div>`;
+
+      const muscleSubHTML = conf.hasMuscleSubLayers ? `
+        <div class="muscle-sublayers" id="muscle-sublayers">
+          <button class="sublayer-btn" data-muscle-layer="1" title="Muscoli Superficiali (Strato 1)">Superficiali</button>
+          <button class="sublayer-btn" data-muscle-layer="2" title="Muscoli Intermedi (Strato 2)">Intermedi</button>
+          <button class="sublayer-btn" data-muscle-layer="3" title="Muscoli Profondi (Strato 3)">Profondi</button>
+        </div>` : '';
 
       item.innerHTML = `
         <div class="layer-item-top">
@@ -73,6 +271,7 @@ export class HUDController {
           </div>
         </div>
         ${stepControlHTML}
+        ${muscleSubHTML}
       `;
 
       listContainer.appendChild(item);
@@ -80,15 +279,15 @@ export class HUDController {
       const toggleInput = item.querySelector(`#toggle-${conf.id}`);
       toggleInput.addEventListener('change', (e) => {
         const isChecked = e.target.checked;
-        if (conf.id === 'scheletrico') {
+        if (conf.skeletonOnly) {
           this.glbLoader.setSystemVisibility(conf.id, isChecked);
         } else {
-          const onStep = conf.id === 'pelle_corpo_esterno' ? 1 : 4;
+          const onStep = conf.id === 'apparato_tegumentario' ? 1 : 4;
           this.glbLoader.setSystemStep(conf.id, isChecked ? onStep : 0);
         }
       });
 
-      if (conf.id !== 'scheletrico') {
+      if (!conf.skeletonOnly) {
         const minusBtn = item.querySelector(`.step-minus[data-system="${conf.id}"]`);
         const plusBtn = item.querySelector(`.step-plus[data-system="${conf.id}"]`);
 
@@ -102,7 +301,23 @@ export class HUDController {
           if (sys) this.glbLoader.setSystemStep(conf.id, (sys.step || 0) + 1);
         });
       }
+
+      if (conf.hasMuscleSubLayers) {
+        const subBtns = item.querySelectorAll('.sublayer-btn[data-muscle-layer]');
+        subBtns.forEach(btn => {
+          btn.addEventListener('click', () => {
+            const layerNum = parseInt(btn.getAttribute('data-muscle-layer'), 10);
+            const musc = this.glbLoader.systems.muscolare;
+            if (musc && musc.subLayers && musc.subLayers[layerNum]) {
+              const cur = musc.subLayers[layerNum].visible;
+              this.glbLoader.setMuscleSubLayer(layerNum, !cur);
+            }
+          });
+        });
+      }
     });
+
+    this.applyCategoryFilter();
 
     const resetPosBtn = document.getElementById('btn-quick-reset-pos');
     if (resetPosBtn) {
@@ -115,10 +330,10 @@ export class HUDController {
     if (quickAllBtn) {
       quickAllBtn.addEventListener('click', () => {
         SYSTEM_CONFIGS.forEach(c => {
-          if (c.id === 'scheletrico') {
-            this.glbLoader.setSystemVisibility(c.id, true);
+          if (c.skeletonOnly) {
+            this.glbLoader.setSystemVisibility(c.id, true, { userTriggered: false });
           } else {
-            this.glbLoader.setSystemStep(c.id, 4);
+            this.glbLoader.setSystemStep(c.id, c.id === 'apparato_tegumentario' ? 1 : 4, { userTriggered: false });
           }
         });
       });
@@ -127,16 +342,18 @@ export class HUDController {
     const quickResetBtn = document.getElementById('btn-quick-reset');
     if (quickResetBtn) {
       quickResetBtn.addEventListener('click', () => {
+        if (this.glbLoader.isolationState.active) {
+          if (typeof this.onExitIsolation === 'function') this.onExitIsolation();
+        }
         SYSTEM_CONFIGS.forEach(c => {
-          if (c.id === 'scheletrico') {
-            this.glbLoader.setSystemVisibility(c.id, c.defaultVisible);
+          if (c.skeletonOnly) {
+            this.glbLoader.setSystemVisibility(c.id, c.defaultVisible, { userTriggered: false });
           } else {
-            const initStep = c.defaultVisible
-              ? (c.id === 'pelle_corpo_esterno' ? 1 : 4)
-              : 0;
-            this.glbLoader.setSystemStep(c.id, initStep);
+            const initStep = c.defaultVisible ? (c.id === 'apparato_tegumentario' ? 1 : 4) : 0;
+            this.glbLoader.setSystemStep(c.id, initStep, { userTriggered: false });
           }
         });
+        this.syncPeelingSlider(5.0);
       });
     }
   }
@@ -190,6 +407,7 @@ export class HUDController {
   initTTS() {
     if (!this.ttsService) return;
     this.ttsService.setTextProvider(() => {
+      if (this.currentTTS) return this.currentTTS;
       if (!this.currentData) return '';
       const title = document.getElementById('panel-name')?.textContent || '';
       const desc = document.getElementById('panel-description')?.textContent || '';
@@ -199,8 +417,18 @@ export class HUDController {
 
   updateUIFromState() {
     const states = this.glbLoader.getSystemsState();
+    let appActive = 0, appTotal = 0;
+    let sysActive = 0, sysTotal = 0;
 
     for (const [id, s] of Object.entries(states)) {
+      if (s.category === 'apparato') {
+        appTotal++;
+        if (s.visible) appActive++;
+      } else {
+        sysTotal++;
+        if (s.visible) sysActive++;
+      }
+
       const toggle = document.getElementById(`toggle-${id}`);
       const statusElem = document.getElementById(`status-${id}`);
       const stepLabel = document.getElementById(`step-label-${id}`);
@@ -228,9 +456,23 @@ export class HUDController {
       }
 
       if (stepLabel && s.step !== undefined) {
-        stepLabel.textContent = STEP_LABELS[Math.max(0, Math.min(4, s.step))];
+        stepLabel.textContent = s.customOpacityLabel || STEP_LABELS[Math.max(0, Math.min(4, s.step))];
+      }
+
+      if (s.hasMuscleSubLayers && s.subLayers) {
+        for (const [k, sl] of Object.entries(s.subLayers)) {
+          const btn = document.querySelector(`.sublayer-btn[data-muscle-layer="${k}"]`);
+          if (btn) {
+            btn.classList.toggle('active', s.visible && sl.visible);
+          }
+        }
       }
     }
+
+    const appCountEl = document.getElementById('count-apparato');
+    const sysCountEl = document.getElementById('count-sistema');
+    if (appCountEl) appCountEl.textContent = appActive > 0 ? `${appActive}/${appTotal}` : `${appTotal}`;
+    if (sysCountEl) sysCountEl.textContent = sysActive > 0 ? `${sysActive}/${sysTotal}` : `${sysTotal}`;
   }
 
   showResetFeedback() {
@@ -245,15 +487,24 @@ export class HUDController {
   async handlePartSelected(data, mesh = null) {
     if (!data) return;
     this.currentData = data;
+    this.currentTTS = '';
 
     if (window.innerWidth <= 950) {
       this.setMobilePanelState('medical', true);
     }
 
+    const btnIsolate = document.getElementById('btn-isolate-selected');
+    if (btnIsolate) btnIsolate.classList.toggle('hidden', !mesh);
+
     document.getElementById('panel-system').textContent = (data.system || 'Z-ANATOMY').toUpperCase();
     document.getElementById('panel-name').textContent = data.name || 'Componente';
-    document.getElementById('panel-wiki-desc').textContent = 'Ricerca su Wikipedia in italiano...';
-    document.getElementById('panel-description').textContent = 'Caricamento riassunto da Wikipedia...';
+    document.getElementById('panel-wiki-desc').textContent = 'Consultazione scheda anatomica...';
+    document.getElementById('panel-description').textContent = 'Caricamento in corso...';
+
+    const anatBlock = document.getElementById('panel-anatomy-block');
+    const physBlock = document.getElementById('panel-physiology-block');
+    if (anatBlock) anatBlock.classList.add('hidden');
+    if (physBlock) physBlock.classList.add('hidden');
 
     const wikiBtn = document.getElementById('btn-open-wikipedia');
     if (wikiBtn) wikiBtn.style.display = 'none';
@@ -262,35 +513,57 @@ export class HUDController {
       this.glbLoader.highlightPart(mesh || data.id, true);
     }
 
-    const cleanedName = cleanAnatomyName(data.name);
-    const wikiData = await fetchWikipediaIT(cleanedName);
+    const info = await this.wikiService.getOrganInfo({
+      rawName: data.rawName || data.name,
+      systemId: data.systemId,
+      systemName: data.system,
+      organKey: data.organKey
+    });
 
-    if (wikiData && this.currentData === data) {
-      this.currentData.description = wikiData.extract;
-      this.currentData.wikiUrl = wikiData.wikiUrl;
+    if (info && this.currentData === data) {
+      this.currentData.description = info.extract;
+      this.currentData.wikiUrl = info.wikiUrl;
+      this.currentTTS = info.ttsText;
 
-      const mainTitle = wikiData.titleIT || wikiData.titleEN || cleanedName;
-      const subTitle = wikiData.titleIT && wikiData.titleEN
-        ? `(${wikiData.titleEN})`
-        : (data.name !== mainTitle ? data.name : '');
+      document.getElementById('panel-system').textContent = (info.category || data.system || 'Z-ANATOMY').toUpperCase();
+      document.getElementById('panel-name').textContent = info.title;
+      document.getElementById('panel-wiki-desc').textContent = info.subtitleEN || '';
 
-      document.getElementById('panel-name').textContent = mainTitle;
-      document.getElementById('panel-wiki-desc').textContent = subTitle;
-      document.getElementById('panel-description').textContent = wikiData.extract;
+      const badge = document.getElementById('panel-wiki-badge');
+      if (badge) {
+        badge.textContent = info.source === 'local-wiki'
+          ? 'WIKI INTERNA (LOCALE)'
+          : 'DESCRIZIONE ANATOMICA (WIKIPEDIA)';
+      }
+
+      document.getElementById('panel-description').textContent = info.summary || info.extract;
+
+      if (anatBlock && info.anatomy) {
+        document.getElementById('panel-anatomy-text').textContent = info.anatomy;
+        anatBlock.classList.remove('hidden');
+      }
+      if (physBlock && info.physiology) {
+        document.getElementById('panel-physiology-text').textContent = info.physiology;
+        physBlock.classList.remove('hidden');
+      }
 
       if (wikiBtn) {
-        wikiBtn.style.display = 'flex';
-        wikiBtn.onclick = () => window.open(wikiData.wikiUrl, '_blank');
+        if (info.wikiUrl) {
+          wikiBtn.style.display = 'flex';
+          wikiBtn.onclick = () => window.open(info.wikiUrl, '_blank');
+        } else {
+          wikiBtn.style.display = 'none';
+        }
       }
 
       if (this.eventBus) {
         this.eventBus.emit('organ:wikiLoaded', {
-          name: mainTitle,
-          titleEN: wikiData.titleIT ? wikiData.titleEN : null,
-          system: data.system,
-          extract: wikiData.extract,
-          wikiUrl: wikiData.wikiUrl,
-          language: wikiData.language
+          name: info.title,
+          titleEN: info.subtitleEN || null,
+          system: info.category || data.system,
+          extract: info.extract,
+          wikiUrl: info.wikiUrl,
+          language: info.language
         });
       }
     }

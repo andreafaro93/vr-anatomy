@@ -286,7 +286,8 @@ html, body {
   -webkit-overflow-scrolling: touch;
   touch-action: pan-y;
   padding-right: 4px;
-  max-height: calc(100dvh - 300px);
+  flex: 1;
+  min-height: 110px;
 }
 
 .layers-list::-webkit-scrollbar {
@@ -1087,7 +1088,8 @@ body.touch-mode:not(.in-vr) .touch-controls-bar {
 body.in-vr .touch-controls-bar,
 body.in-vr .header-bar,
 body.in-vr .layers-panel,
-body.in-vr .medical-panel {
+body.in-vr .medical-panel,
+body.in-vr .isolation-banner {
   display: none !important;
 }
 
@@ -1232,7 +1234,9 @@ body.in-vr .medical-panel {
     pointer-events: auto;
   }
   .layers-list {
-    max-height: calc(100dvh - 295px);
+    max-height: none;
+    flex: 1;
+    min-height: 90px;
   }
 
   /* Pannello destro: Bottom sheet elegante su mobile/tablet */
@@ -1351,5 +1355,371 @@ body.in-vr .medical-panel {
     padding: 5px 6px;
     min-width: 30px;
     font-size: 11.5px;
+  }
+}
+
+/* ==================== FASE 4: Ricerca Organi, Peeling, Tabs Apparati/Sistemi & Isolamento ==================== */
+.organ-search-box {
+  position: relative;
+  width: 100%;
+}
+
+.search-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: rgba(6, 11, 20, 0.78);
+  border: 1px solid rgba(0, 229, 255, 0.3);
+  border-radius: 10px;
+  padding: 6px 10px;
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+.search-input-wrap:focus-within {
+  border-color: var(--cyan-bright);
+  box-shadow: 0 0 12px rgba(0, 229, 255, 0.25);
+}
+
+.search-icon {
+  font-size: 13px;
+  opacity: 0.85;
+}
+
+.organ-search-input {
+  flex: 1;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: #f8fafc;
+  font-size: 12px;
+  font-family: inherit;
+  user-select: text;
+}
+
+.organ-search-input::placeholder {
+  color: var(--text-dim);
+}
+
+.search-clear-btn {
+  background: rgba(255, 255, 255, 0.08);
+  border: none;
+  color: var(--text-muted);
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  font-size: 11px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.search-clear-btn.hidden,
+.organ-search-results.hidden,
+.hidden {
+  display: none !important;
+}
+
+.organ-search-results {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  max-height: 240px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  background: rgba(11, 19, 35, 0.98);
+  border: 1px solid var(--border-cyan);
+  border-radius: 10px;
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.8);
+  z-index: 50;
+  padding: 4px;
+}
+
+.search-result-item {
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  color: #f1f5f9;
+  padding: 7px 9px;
+  border-radius: 7px;
+  cursor: pointer;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  transition: background 0.15s;
+}
+
+.search-result-item:hover,
+.search-result-item:active {
+  background: rgba(0, 229, 255, 0.14);
+}
+
+.search-result-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.search-result-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.search-result-sub {
+  font-size: 10px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.on-demand-badge {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.4);
+  font-size: 9px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 6px;
+  flex-shrink: 0;
+}
+
+.loaded-badge {
+  background: rgba(16, 185, 129, 0.15);
+  color: #34d399;
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  font-size: 9px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 6px;
+  flex-shrink: 0;
+}
+
+/* Slider Profondità Strati (Peeling) */
+.peeling-control-box {
+  background: rgba(6, 11, 20, 0.55);
+  border: 1px solid rgba(0, 229, 255, 0.22);
+  border-radius: 10px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.peeling-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+
+.peeling-title {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #e2e8f0;
+}
+
+.peeling-value {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--cyan-bright);
+  text-align: right;
+}
+
+.peeling-slider {
+  width: 100%;
+  accent-color: var(--cyan-bright);
+  cursor: pointer;
+  height: 6px;
+}
+
+.peeling-scale {
+  display: flex;
+  justify-content: space-between;
+  font-size: 9.5px;
+  color: var(--text-dim);
+}
+
+/* Schede Apparati vs Sistemi */
+.category-tabs {
+  display: flex;
+  gap: 6px;
+}
+
+.category-tab {
+  flex: 1;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: var(--text-muted);
+  padding: 6px 8px;
+  border-radius: 9px;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  transition: all 0.2s;
+}
+
+.category-tab.active {
+  background: rgba(0, 229, 255, 0.16);
+  border-color: var(--cyan-bright);
+  color: #ffffff;
+  box-shadow: 0 0 10px rgba(0, 229, 255, 0.2);
+}
+
+.cat-count {
+  background: rgba(255, 255, 255, 0.1);
+  padding: 1px 6px;
+  border-radius: 10px;
+  font-size: 10px;
+}
+
+/* 3 Sotto-strati Sistema Muscolare */
+.muscle-sublayers {
+  display: flex;
+  gap: 5px;
+  margin-top: 4px;
+}
+
+.sublayer-btn {
+  flex: 1;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 700;
+  padding: 4px 5px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.sublayer-btn.active {
+  background: rgba(0, 229, 255, 0.18);
+  border-color: var(--cyan-bright);
+  color: var(--cyan-bright);
+}
+
+/* Banner & Pulsanti Isolamento Organo */
+.isolation-banner {
+  position: fixed;
+  top: 70px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1300;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: rgba(11, 19, 35, 0.94);
+  backdrop-filter: blur(14px);
+  border: 1px solid var(--cyan-bright);
+  border-radius: 22px;
+  padding: 6px 14px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.7), 0 0 16px var(--cyan-glow);
+  max-width: calc(100vw - 24px);
+}
+
+.isolation-info {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: #e2e8f0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.isolation-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--cyan-bright);
+  box-shadow: 0 0 8px var(--cyan-bright);
+  flex-shrink: 0;
+}
+
+.isolation-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.ghost-toggle-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.btn-show-all,
+.btn-show-all-panel {
+  background: linear-gradient(135deg, #0284c7, var(--cyan-bright));
+  border: none;
+  color: #020617;
+  font-size: 11.5px;
+  font-weight: 800;
+  padding: 6px 12px;
+  border-radius: 16px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.btn-isolate {
+  background: rgba(16, 185, 129, 0.16);
+  border: 1px solid #10b981;
+  color: #34d399;
+  padding: 7px 12px;
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 11.5px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: all 0.2s;
+}
+
+.btn-isolate:hover {
+  background: #10b981;
+  color: #020617;
+}
+
+.wiki-subsection {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.wiki-subsection h4 {
+  font-size: 10px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.8px;
+  color: var(--cyan-bright);
+  margin-bottom: 3px;
+}
+
+@media (max-width: 950px) {
+  .isolation-banner {
+    top: 58px;
+    padding: 5px 10px;
+    gap: 8px;
   }
 }
