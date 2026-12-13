@@ -74,28 +74,99 @@ export class HUDController {
     });
   }
 
-  initPeelingControl() {
-    const slider = document.getElementById('peeling-slider');
-    if (!slider) return;
+initPeelingControl() {
+    const toggle = document.getElementById('toggle-peeling');
+    const minusBtn = document.getElementById('peeling-minus');
+    const plusBtn = document.getElementById('peeling-plus');
+    if (!minusBtn || !plusBtn) return;
 
-    const applyValue = (val) => {
-      this.syncPeelingSlider(val);
-      this.glbLoader.setPeelingDepth(val);
+    this.peelingEnabled = toggle ? toggle.checked : true;
+    this.currentPeelingDepth = 5.0;
+
+    const getSortedLevels = () => {
+      if (Array.isArray(PEELING_LEVELS) && PEELING_LEVELS.length > 0) {
+        return [...PEELING_LEVELS].sort((a, b) => a.value - b.value);
+      }
+      return [1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5].map(v => ({ value: v, label: `Liv. ${v}` }));
     };
 
-    slider.addEventListener('input', (e) => applyValue(parseFloat(e.target.value)));
+    const stepPeeling = (delta) => {
+      if (!this.peelingEnabled) return;
+      const levels = getSortedLevels();
+      let idx = levels.findIndex(l => Math.abs(l.value - this.currentPeelingDepth) < 0.05);
+      if (idx === -1) idx = levels.length - 1;
+      const nextIdx = Math.max(0, Math.min(levels.length - 1, idx + delta));
+      const nextVal = levels[nextIdx].value;
+
+      this.syncPeelingSlider(nextVal);
+      this.glbLoader.setPeelingDepth(nextVal);
+    };
+
+    if (toggle) {
+      toggle.addEventListener('change', (e) => {
+        this.peelingEnabled = e.target.checked;
+        if (this.peelingEnabled) {
+          this.syncPeelingSlider(this.currentPeelingDepth);
+          this.glbLoader.setPeelingDepth(this.currentPeelingDepth);
+        } else {
+          this.updatePeelingDisabledUI();
+        }
+      });
+    }
+
+    minusBtn.addEventListener('click', () => stepPeeling(-1));
+    plusBtn.addEventListener('click', () => stepPeeling(1));
+
+    this.syncPeelingSlider(this.currentPeelingDepth);
+  }
+
+  updatePeelingDisabledUI() {
+    const label = document.getElementById('peeling-label');
+    const statusEl = document.getElementById('peeling-status');
+    const minusBtn = document.getElementById('peeling-minus');
+    const plusBtn = document.getElementById('peeling-plus');
+    const stepWrap = document.getElementById('peeling-step-control');
+
+    if (label) label.textContent = 'Disattivato (Controllo manuale)';
+    if (statusEl) {
+      statusEl.textContent = 'Off';
+      statusEl.className = 'layer-status status-ready';
+    }
+    if (minusBtn) minusBtn.disabled = true;
+    if (plusBtn) plusBtn.disabled = true;
+    if (stepWrap) stepWrap.style.opacity = '0.55';
   }
 
   syncPeelingSlider(depthVal) {
-    const slider = document.getElementById('peeling-slider');
+    this.currentPeelingDepth = depthVal;
+    const toggle = document.getElementById('toggle-peeling');
     const label = document.getElementById('peeling-label');
-    if (slider) slider.value = String(depthVal);
+    const statusEl = document.getElementById('peeling-status');
+    const minusBtn = document.getElementById('peeling-minus');
+    const plusBtn = document.getElementById('peeling-plus');
+    const stepWrap = document.getElementById('peeling-step-control');
+
+    this.peelingEnabled = true;
+    if (toggle) toggle.checked = true;
+    if (stepWrap) stepWrap.style.opacity = '1';
+    if (statusEl) {
+      statusEl.textContent = 'Attivo';
+      statusEl.className = 'layer-status status-loaded';
+    }
+
     if (label) {
       const found = PEELING_LEVELS.find(l => Math.abs(l.value - depthVal) < 0.05);
       label.textContent = found ? found.label : `Liv. ${depthVal}`;
     }
-  }
 
+    if (Array.isArray(PEELING_LEVELS) && PEELING_LEVELS.length > 0) {
+      const values = PEELING_LEVELS.map(l => l.value);
+      const minVal = Math.min(...values);
+      const maxVal = Math.max(...values);
+      if (minusBtn) minusBtn.disabled = depthVal <= minVal + 0.01;
+      if (plusBtn) plusBtn.disabled = depthVal >= maxVal - 0.01;
+    }
+  }
   initSearchControl() {
     const input = document.getElementById('organ-search-input');
     const clearBtn = document.getElementById('btn-clear-search');

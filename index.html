@@ -97,28 +97,22 @@
       <div class="organ-search-results hidden" id="organ-search-results"></div>
     </div>
 
-    <!-- Slider Unico Profondità Strati (Peeling Anatomico) -->
+<!-- Controllo a Pulsanti +/- Profondità Strati (Peeling Anatomico) con Toggle ON/OFF -->
     <div class="peeling-control-box" id="peeling-control-box">
       <div class="peeling-header">
         <span class="peeling-title">🧬 Profondità Strati (Peeling)</span>
-        <span class="peeling-value" id="peeling-label">5.0 — Visceri &amp; Scheletro</span>
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <span class="layer-status status-loaded" id="peeling-status">Attivo</span>
+          <label class="switch" title="Attiva o disattiva il controllo globale di profondità strati">
+            <input type="checkbox" id="toggle-peeling" checked>
+            <span class="slider-switch"></span>
+          </label>
+        </div>
       </div>
-      <input
-        type="range"
-        id="peeling-slider"
-        class="peeling-slider"
-        min="1"
-        max="5"
-        step="0.5"
-        value="5"
-        aria-label="Profondità strati anatomici"
-      >
-      <div class="peeling-scale">
-        <span>Pelle</span>
-        <span>Sup.</span>
-        <span>Int.</span>
-        <span>Prof.</span>
-        <span>Core</span>
+      <div class="step-control" id="peeling-step-control" style="margin-top: 8px; justify-content: space-between;">
+        <button type="button" class="step-btn step-minus" id="peeling-minus" title="Strato più superficiale (Pelle)">−</button>
+        <span class="peeling-value" id="peeling-label">5.0 — Visceri &amp; Scheletro</span>
+        <button type="button" class="step-btn step-plus" id="peeling-plus" title="Strato più profondo (Core)">+</button>
       </div>
     </div>
 
