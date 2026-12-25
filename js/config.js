@@ -343,3 +343,17 @@ export const SYSTEM_CONFIGS = [
     description: 'Encefalo, midollo spinale, nervi cranici e spinali, organi di senso.'
   }
 ];
+
+export const CREDITS_CONFIG = {
+  zAnatomy: {
+    text: 'Z-Anatomy - The libre 3D atlas of anatomy - CC-BY-SA 4.0',
+    url: 'https://www.z-anatomy.com/',
+    licenseUrl: 'https://creativecommons.org/licenses/by-sa/4.0/'
+  },
+  bodyParts3D: {
+    text: 'BodyParts3D - The Database Center for Life Science - CC-BY-SA 2.1 Japan',
+    url: 'https://lifesciencedb.jp/bp3d/',
+    licenseUrl: 'https://creativecommons.org/licenses/by-sa/2.1/jp/deed.en'
+  },
+  compactFooter: 'Z-Anatomy (CC-BY-SA 4.0) • BodyParts3D / DBCLS (CC-BY-SA 2.1 JP)'
+};

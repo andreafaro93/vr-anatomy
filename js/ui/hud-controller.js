@@ -577,9 +577,6 @@ initPeelingControl() {
     if (anatBlock) anatBlock.classList.add('hidden');
     if (physBlock) physBlock.classList.add('hidden');
 
-    const wikiBtn = document.getElementById('btn-open-wikipedia');
-    if (wikiBtn) wikiBtn.style.display = 'none';
-
     if (this.glbLoader) {
       this.glbLoader.highlightPart(mesh || data.id, true);
     }
@@ -593,7 +590,6 @@ initPeelingControl() {
 
     if (info && this.currentData === data) {
       this.currentData.description = info.extract;
-      this.currentData.wikiUrl = info.wikiUrl;
       this.currentTTS = info.ttsText;
 
       document.getElementById('panel-system').textContent = (info.category || data.system || 'Z-ANATOMY').toUpperCase();
@@ -604,7 +600,7 @@ initPeelingControl() {
       if (badge) {
         badge.textContent = info.source === 'local-wiki'
           ? 'WIKI INTERNA (LOCALE)'
-          : 'DESCRIZIONE ANATOMICA (WIKIPEDIA)';
+          : 'STRUTTURA LOCALE NON MAPPATA';
       }
 
       document.getElementById('panel-description').textContent = info.summary || info.extract;
@@ -618,22 +614,12 @@ initPeelingControl() {
         physBlock.classList.remove('hidden');
       }
 
-      if (wikiBtn) {
-        if (info.wikiUrl) {
-          wikiBtn.style.display = 'flex';
-          wikiBtn.onclick = () => window.open(info.wikiUrl, '_blank');
-        } else {
-          wikiBtn.style.display = 'none';
-        }
-      }
-
       if (this.eventBus) {
         this.eventBus.emit('organ:wikiLoaded', {
           name: info.title,
           titleEN: info.subtitleEN || null,
           system: info.category || data.system,
           extract: info.extract,
-          wikiUrl: info.wikiUrl,
           language: info.language
         });
       }

@@ -1,10 +1,10 @@
 import { ASSET_PATHS } from '../config.js';
 import { getAnatomyMetadataForMesh, normalizeOrganKey } from '../data/anatomy-metadata.js';
-import { cleanAnatomyName, fetchWikipediaIT } from '../wikipedia-service.js';
+import { cleanAnatomyName } from '../wikipedia-service.js';
 
 /**
- * Servizio unificato per la Wiki Interna (`js/data/organ-wiki.json`)
- * con fallback automatico alle API Wikipedia IT quando i campi descrittivi sono vuoti (`""`).
+ * Servizio unificato per la Wiki Interna (`js/data/organ-wiki.json`).
+ * Tutte le schede anatomiche sono servite localmente senza chiamate esterne.
  */
 export class WikiService {
   constructor(eventBus = null) {
@@ -30,7 +30,7 @@ export class WikiService {
         return this.wikiMap;
       })
       .catch((err) => {
-        console.warn('Wiki interna organ-wiki.json non disponibile, uso fallback Wikipedia:', err);
+        console.warn('Wiki interna organ-wiki.json non disponibile:', err);
         this.wikiMap = {};
         return this.wikiMap;
       });
@@ -59,10 +59,34 @@ export class WikiService {
     const wikiMap = await this.loadLocalWiki();
     const cleanedName = cleanAnatomyName(rawName || organKey || 'Struttura Anatomica');
     const normalizedKey = organKey || normalizeOrganKey(rawName || cleanedName);
+    const cleanedKey = normalizeOrganKey(cleanedName);
 
-    const exactEntry = wikiMap[normalizedKey] || null;
+    // Candidate lookup sicuro:
+    // 1. chiave esatta normalizzata
+    // 2. chiave da cleanedName
+    // 3. fallback per suffissi laterali/inserzione incollati senza punto dall'export GLB (es. "Parietal_boner_1" -> "parietal_bone")
+    const candidates = [normalizedKey, cleanedKey];
+    for (const base of [normalizedKey, cleanedKey]) {
+      if (!base) continue;
+      if (/[lr]$/.test(base) && base.length > 2) {
+        candidates.push(base.slice(0, -1));
+      }
+      if (/(el|er|ol|or|[eo]\d+[lr])$/.test(base)) {
+        candidates.push(base.replace(/(el|er|ol|or|[eo]\d+[lr])$/, ''));
+      }
+    }
+
+    let resolvedExactKey = normalizedKey;
+    let exactEntry = null;
+    for (const c of candidates) {
+      if (c && wikiMap[c]) {
+        resolvedExactKey = c;
+        exactEntry = wikiMap[c];
+        break;
+      }
+    }
     const meta = getAnatomyMetadataForMesh(rawName || cleanedName, systemId);
-    const macroEntry = (meta && meta.id && wikiMap[meta.id]) ? wikiMap[meta.id] : null;
+    const macroEntry = (meta && meta.id && meta.id !== 'scheletrico' && wikiMap[meta.id]) ? wikiMap[meta.id] : null;
 
     // 1. Priorità: voce locale esatta compilata, oppure macro-voce collegata (es. "cuore", "polmoni") compilata
     const compiledEntry = this.hasCompiledText(exactEntry)
@@ -80,7 +104,7 @@ export class WikiService {
 
       return {
         source: 'local-wiki',
-        key: this.hasCompiledText(exactEntry) ? normalizedKey : meta.id,
+        key: this.hasCompiledText(exactEntry) ? resolvedExactKey : meta.id,
         title,
         subtitleEN: rawName && rawName !== title ? rawName : '',
         category: compiledEntry.category || systemName || 'Z-Anatomy',
@@ -94,26 +118,23 @@ export class WikiService {
       };
     }
 
-    // 2. Fallback automatico su Wikipedia IT (mantenendo eventuale titolo locale se presente)
-    const wikiData = await fetchWikipediaIT(cleanedName);
-    const title = wikiData.titleIT || (exactEntry && exactEntry.title) || wikiData.titleEN || cleanedName;
-    const subTitle = wikiData.titleIT && wikiData.titleEN
-      ? `(${wikiData.titleEN})`
-      : (rawName !== title ? rawName : '');
+    // 2. Fallback esclusivamente locale se una mesh non è ancora mappata in organ-wiki.json
+    const title = (exactEntry && exactEntry.title) || cleanedName;
+    const localFallbackText = `${title}: struttura anatomica non ancora mappata nella wiki interna locale.`;
 
     return {
-      source: 'wikipedia',
-      key: normalizedKey,
+      source: 'local-missing',
+      key: resolvedExactKey,
       title,
-      subtitleEN: subTitle,
+      subtitleEN: rawName && rawName !== title ? rawName : '',
       category: (exactEntry && exactEntry.category) || systemName || 'Z-Anatomy',
-      summary: wikiData.extract,
+      summary: localFallbackText,
       anatomy: '',
       physiology: '',
-      extract: wikiData.extract,
-      ttsText: `${title}. ${wikiData.extract}`,
-      wikiUrl: wikiData.wikiUrl,
-      language: wikiData.language
+      extract: localFallbackText,
+      ttsText: localFallbackText,
+      wikiUrl: null,
+      language: 'it-local'
     };
   }
 }

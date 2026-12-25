@@ -112,7 +112,7 @@ export const ANATOMY_METADATA = {
     systemId: 'apparato_cardiovascolare',
     titleIT: 'Cuore',
     synonyms: ['cuore', 'heart', 'cor', 'miocardio', 'ventricolo', 'atrio', 'valvola', 'aorta'],
-    match: /atrium|ventricle|papillary|leaflet|atrioventricular|pulmonary valve|coronary|heart/i,
+    match: /atrium|(?:right|left)\s+ventricle|papillary|leaflet|atrioventricular|pulmonary valve|coronary|heart/i,
     animations: []
   },
   polmoni: {
@@ -175,7 +175,7 @@ export const ANATOMY_METADATA = {
     systemId: 'sistema_nervoso',
     titleIT: 'Encefalo e Cervelletto',
     synonyms: ['encefalo', 'cervello', 'brain', 'cerebellum', 'cervelletto', 'corteccia'],
-    match: /gyrus|sulcus|cerebell|cortex|thalamus|hippocamp|lobe|corpus callosum|pons|medulla|grey matter|lat_fis/i,
+    match: /gyrus|sulcus|cerebell|cortex|thalamus|hippocamp|(?:frontal|parietal|temporal|occipital|limbic)\s+lobe|corpus callosum|pons|medulla oblongata|grey matter|lat_fis/i,
     animations: []
   },
   orecchio: {
@@ -227,6 +227,7 @@ export function normalizeOrganKey(rawName) {
     .replace(/[()']/g, '')
     .replace(/[^a-zA-Z0-9]+/g, '_')
     .replace(/^_+|_+$/g, '')
+    .replace(/_\d+$/, '')
     .toLowerCase();
   return key || 'struttura_anatomica';
 }

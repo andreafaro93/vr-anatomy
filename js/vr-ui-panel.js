@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { SYSTEM_CONFIGS, STEP_LABELS, VR_PANEL_CONFIG } from './config.js';
+import { SYSTEM_CONFIGS, STEP_LABELS, VR_PANEL_CONFIG, CREDITS_CONFIG } from './config.js';
 import { AssetManager } from './core/asset-manager.js';
 
 /**
@@ -198,7 +198,7 @@ export class VRLayersPanel {
 
     ctx.fillStyle = '#38bdf8';
     ctx.font = 'bold 16px system-ui, sans-serif';
-    ctx.fillText('Z-Anatomy (CC BY 4.0) — Modelli anatomici open-source • z-anatomy.net', 48, credY + 30);
+    ctx.fillText(CREDITS_CONFIG.compactFooter, 48, credY + 30);
     ctx.fillStyle = '#94a3b8';
     ctx.font = '15px system-ui, sans-serif';
     ctx.fillText('Trigger/Grip: afferra e ruota • Thumbstick Y: distanza • B/Y: ripristina posizioni', 48, credY + 58);
@@ -657,9 +657,7 @@ export class VRMedicalPanel {
     ctx.lineWidth = 1.5;
     ctx.stroke();
 
-    const langBadge = data.language === 'it-local'
-      ? 'WIKI INTERNA (LOCALE):'
-      : (data.language === 'it' ? 'DESCRIZIONE ANATOMICA (WIKIPEDIA IT):' : 'DESCRIZIONE ANATOMICA (WIKIPEDIA EN):');
+    const langBadge = 'WIKI INTERNA (LOCALE):';
     ctx.fillStyle = '#00e5ff';
     ctx.font = 'bold 18px system-ui, sans-serif';
     ctx.fillText(langBadge, 58, 240);
